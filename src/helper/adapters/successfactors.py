@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from ..browser import captcha_visible, checkbox_captcha
 from ..errors import HelperError
@@ -231,23 +231,30 @@ def _dump(page: Any, n: int | str) -> None:
         pass
 
 
+# the career site's own Apply button, whatever it says: Arthrex's reads "I'm Interested" (2026-12-16)
+_OWN_APPLY = ("a.dialogApplyBtn, a[id^='apply-button-'], button[id^='apply-button-'], "
+              "a[href*='/talentcommunity/apply/']")
+# a menu link that only says Apply: SPX's header "Apply Now" opens its job search (2026-12-26)
+_SEARCH_HREF_RE = re.compile(r"(?i)/search/?(?:[?#]|$)")
+
+
 def _apply_link(page: Any) -> Optional[Any]:
-    for sel in ("a", "button", "[role=button]"):
-        try:
-            loc = page.main_frame.locator(sel, has_text=re.compile(r"^\s*apply( now)?\b", re.IGNORECASE))
-            for i in range(loc.count()):
-                if loc.nth(i).is_visible():
-                    return loc.nth(i)
-        except Exception:
-            continue
-    # the career site's own Apply button, whatever it says: Arthrex's reads "I'm Interested" (2026-12-16)
-    try:
-        loc = page.main_frame.locator("a.dialogApplyBtn, a[id^='apply-button-'], button[id^='apply-button-']")
+    try:  # the posting's own button first, before any link that says Apply
+        loc = page.main_frame.locator(_OWN_APPLY)
         for i in range(loc.count()):
             if loc.nth(i).is_visible():
                 return loc.nth(i)
     except Exception:
         pass
+    for sel in ("a", "button", "[role=button]"):
+        try:
+            loc = page.main_frame.locator(sel, has_text=re.compile(r"^\s*apply( now)?\b", re.IGNORECASE))
+            for i in range(loc.count()):
+                item = loc.nth(i)
+                if item.is_visible() and not _SEARCH_HREF_RE.search(item.get_attribute("href") or ""):
+                    return item
+        except Exception:
+            continue
     return None
 
 
@@ -318,6 +325,10 @@ def _posting(page: Any, ctx: FlowContext) -> bool:
     if link is None:
         return _hand_over(page, ctx, "click Apply on the posting in the window.") != "timeout"
     try:
+        target = urljoin(page.url, link.get_attribute("href") or "")
+    except Exception:
+        target = ""
+    try:
         link.click(timeout=15000)
     except Exception:  # something popped up over it after the page loaded: close it and click once more
         _close_popups(page)
@@ -336,8 +347,17 @@ def _posting(page: Any, ctx: FlowContext) -> bool:
         url = new.url
         new.close()
         page.goto(url, wait_until="domcontentloaded")
-    return _moved(page, before) != "same" or _hand_over(page, ctx, "the posting's Apply button didn't open "
-                                                                   "SuccessFactors. Open it in the window.") != "timeout"
+    if _moved(page, before) != "same":
+        return True
+    # Sephora's Apply is a floating menu whose click left the posting as it was (2026-12-26): its own link,
+    # /talentcommunity/apply/<job id>/, opens the application the same way
+    if is_rmk_apply(target) and urlparse(target).hostname == urlparse(page.url).hostname:
+        page.goto(target, wait_until="domcontentloaded")
+        page.wait_for_timeout(1500)
+        if _moved(page, before) != "same":
+            return True
+    return _hand_over(page, ctx, "the posting's Apply button didn't open SuccessFactors. Open it in the "
+                                 "window.") != "timeout"
 
 
 def _type_secret(page: Any, selector: str, value: str) -> bool:
@@ -377,7 +397,20 @@ def _sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         return _hand_over(page, ctx, "SuccessFactors' sign-in has an \"I'm not a robot\" box. The login is typed in: "
                                      "tick the box (and solve any picture check), then click Sign In. helper never "
                                      "does (rule 6) and carries on when the page moves.") != "timeout"
-    buttons[0].click(timeout=10000)
+    _close_popups(page)
+    try:
+        buttons[0].click(timeout=10000)
+    except Exception:
+        # Sephora (2026-12-26): Sign In sits inside styled <span class="aquabtn"><span> that take the pointer, so the
+        # click timed out (once ending the fill and closing the window). That click never landed, so the button gets
+        # its own click event, once
+        if _moved(page, before, seconds=3) == "same":
+            try:
+                buttons[0].dispatch_event("click")
+            except Exception:
+                return _hand_over(page, ctx, "SuccessFactors' Sign In button didn't respond to helper. The login is "
+                                             "typed in: click Sign In yourself; helper carries on when the page "
+                                             "moves.") != "timeout"
     if _moved(page, before) == "same":
         errors = common.visible_errors(page.main_frame)
         why = f" ({'; '.join(errors[:2])})" if errors else ""
@@ -444,6 +477,11 @@ def _fill_phone(page: Any, phone: str) -> None:
 def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """SuccessFactors' Create an Account form with the application login (rule 8's exception, 2026-12-03)."""
     creds = ctx.credentials
+    known = ctx.has_account or "exists" in out.done
+    if creds and creds.email and creds.password and is_sf_host(page.url) and known and _visible(page, "#fbqa_apply"):
+        # Hubbell (2026-12-26): Quick Apply's Apply makes an account, and one that exists already is refused
+        # ("Account Already Exists", nothing sent). With the account known, helper signs in through "Please sign in"
+        return _quick_sign_in(page, ctx, out)
     if not (creds and creds.email and creds.password) or "created" in out.done or not is_sf_host(page.url):
         return _hand_over(page, ctx, "create the SuccessFactors account in the window.") != "timeout"
     root = page.main_frame
@@ -453,8 +491,14 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     password, is_long = _password_for(creds, _text(page))
     for sel in ("#fbclc_pwd", "#fbclc_pwdConf"):
         _type_secret(page, sel, password)
-    if is_long and getattr(creds, "note_long", None):  # this site's account can only be the long one: sign in with it
-        creds.note_long()
+    if is_long:  # this site's account can only be the long one: sign in with it, in this run too (a sign-in after
+        # Create Account, in the same window, would otherwise type the usual one; 2026-12-26)
+        try:
+            creds.uses_long = True
+        except Exception:
+            pass
+        if getattr(creds, "note_long", None):
+            creds.note_long()
     first, last = profile.get("first", ""), profile.get("last", "")
     if first and _visible(page, "#fbclc_fName"):
         root.locator("#fbclc_fName").fill(first)
@@ -478,10 +522,12 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         if _visible(page, "#fbqa_apply"):
             # Quick Apply: the account, the documents and the questions on one page, all sent by its Apply (Capgemini,
             # 2026-12-14). helper fills the documents and questions below the account fields like an application page
-            # and stops at Apply, which stays his (Vatsal, 2026-12-17, McDonald's: "why can u not fill this usrself?").
-            # No account is noted: the page changing as he types isn't one made (a later run that finds it made is
-            # told "already exists" and signs in)
+            # (Vatsal, 2026-12-17, McDonald's: "why can u not fill this usrself?") and, in auto mode, clicks Apply once
+            # when nothing is missing (Vatsal, 2026-12-26: "yes"). The account is noted only once Apply went through
+            # (a later run that finds it made is told "already exists" and signs in)
             out.done.add("created")
+            if not accepted:
+                out.done.add("privacy pending")
             ctx.say("SuccessFactors' one-page Quick Apply: the account fields are filled in; helper fills the documents "
                     "and questions below them too.")
             return not _form(page, ctx, out)
@@ -535,6 +581,59 @@ def _create(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         out.done.add("code pending")
         return True
     _note_created(out, ctx)
+    return True
+
+
+_DIALOG = ":is([role=dialog], .modal-content)"
+
+
+def _quick_sign_in(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
+    """Quick Apply's "Please sign in" opens a Sign In box over the page (Hubbell's openSignInModal, 2026-12-26): the
+    application login goes in there, once."""
+    creds = ctx.credentials
+    if "sign in" in out.done:  # never retried
+        return _hand_over(page, ctx, "SuccessFactors still asks you to sign in: use the page's 'Please sign in' (or "
+                                     "'EXISTING USER LOGIN') link. helper carries on when the page moves.") != "timeout"
+    out.done.add("sign in")
+    # its link says "Please sign in" (Hubbell, SPX) or "EXISTING USER LOGIN" (CRH); both open openSignInModal()
+    link = _visible(page, "a[onclick*='openSignInModal'], a:has-text('Please sign in'), a:has-text('please sign in')")
+    password = []
+    if link:
+        try:
+            link[0].click(timeout=10000)
+        except Exception:
+            link = []
+    deadline = time.monotonic() + 8
+    while link and not password and time.monotonic() < deadline:
+        page.wait_for_timeout(500)
+        password = _visible(page, f"{_DIALOG} input[type=password]")
+    email = f"{_DIALOG} input:is([type=text], [type=email], :not([type]))"
+    if not (password and _type_secret(page, email, creds.email)
+            and _type_secret(page, f"{_DIALOG} input[type=password]", _password_for(creds)[0])):
+        return _hand_over(page, ctx, "your SuccessFactors account exists, so this Quick Apply needs a sign-in, and "
+                                     "helper couldn't use its sign-in box ('Please sign in' or 'EXISTING USER LOGIN'). "
+                                     "Sign in there yourself; helper carries on when the page moves.") != "timeout"
+    if checkbox_captcha(page):
+        return _hand_over(page, ctx, "SuccessFactors' Sign In box has an \"I'm not a robot\" box. The login is typed "
+                                     "in: tick the box, then click Sign In. helper never does (rule 6) and carries on "
+                                     "when the page moves.") != "timeout"
+    buttons = _visible(page, f"{_DIALOG} :is(button, input[type=submit], input[type=button], a)")
+    buttons = [b for b in buttons if re.search(r"(?i)^\s*sign\s*in\s*$",
+                                               (b.inner_text() or b.get_attribute("value") or ""))]
+    if not buttons:
+        return _hand_over(page, ctx, "click Sign In in the window.") != "timeout"
+    before = signature(page)
+    try:
+        buttons[0].click(timeout=10000)
+    except Exception:
+        buttons[0].dispatch_event("click")
+    if _moved(page, before) == "same":
+        errors = common.visible_errors(page.main_frame)
+        why = f" ({'; '.join(errors[:2])})" if errors else ""
+        return _hand_over(page, ctx, f"SuccessFactors didn't take the sign-in{why}. helper never retries it; sign in "
+                                     "in the window and it carries on.") != "timeout"
+    out.account = "signed in"
+    ctx.on_account("signed_in")
     return True
 
 
@@ -629,6 +728,17 @@ _FIELDS_JS = r"""() => {
   const txt = s => (s || '').replace(/\s+/g, ' ').trim();
   const byIds = ids => txt((ids || '').split(/\s+/).filter(Boolean).map(i => (document.getElementById(i) || {}).innerText || '').join(' '));
   const fieldBox = e => e.closest('.RCMFormField, .rcmFormQuestionElement');
+  const GENERIC = /^\W*(please\s+)?(select|choose)(\s+one(\s+of\s+the\s+(options?|following))?|\s+an\s+option)?\W*$/i;
+  // the question a generic label stands under: the text of the row just above, if that row holds no field of its own
+  const askedAbove = e => {
+    let r = e.closest('tr'); r = r && r.previousElementSibling;
+    for (let i = 0; r && i < 2; i++, r = r.previousElementSibling) {
+      if (r.querySelector('input:not([type=hidden]), select, textarea, [role=combobox], [role=radiogroup]')) return '';
+      const t = txt((r.querySelector('[role=heading]') || r).innerText);
+      if (t) return t.length > 300 ? t.slice(-300).replace(/^\S*\s/, '') : t;
+    }
+    return '';
+  };
   const labelOf = e => {
     let t = byIds(e.getAttribute('aria-labelledby'));
     if (!t && e.hasAttribute('ui5-date-picker')) {  // a UI5 date picker: its own name, or the label of its box
@@ -638,6 +748,8 @@ _FIELDS_JS = r"""() => {
     if (!t && e.id) { const l = document.querySelector(`label[for="${CSS.escape(e.id)}"]`); if (l) t = txt(l.innerText); }
     if (!t) { const b = fieldBox(e); const l = b && b.querySelector('label'); if (l) t = txt(l.innerText); }
     if (!t) t = txt(e.getAttribute('aria-label') || e.title || '');
+    // "Please select one of the options" under a heading row that holds the question (Hubbell, 2026-12-26)
+    if (GENERIC.test(t)) { const q = askedAbove(e); if (q) t = q + (/\*$/.test(t) ? ' *' : ''); }
     return t;
   };
   // a radio's own words: its aria-labelledby, else Quick Apply's <label for> (McDonald's Gender, 2026-12-17)
@@ -671,14 +783,18 @@ _FIELDS_JS = r"""() => {
   // 2026-12-04: the signature date and every job's From and End Date were missed)
   // Quick Apply's own boxes are plain inputs named tor__f... (McDonald's Mobile Phone, City, salary; 2026-12-17)
   const plain = 'input[name^="tor__f"]:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit])';
-  document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
+  // a single checkbox question, SAP's fd checkbox hidden behind its label (SPX's "Do you agree to these terms?",
+  // 2026-12-26: never read, so Quick Apply showed "is required")
+  const ticks = 'input[type=checkbox][name^="tor__f"]';
+  document.querySelectorAll(`[ui5-date-picker], input[placeholder="MM/DD/YYYY"], input[id$="_txtFld"], input[name^="VFLD"], ${plain}, ${ticks}, textarea, input[id$="_input"], [role=radiogroup]`).forEach(e => {
     if (e.getAttribute('role') === 'radiogroup') {
       const radios = [...e.querySelectorAll('[role=radio]')];
       if (radios.some(r => /^fbclc_/.test(r.getAttribute('name') || ''))) return;  // the account's own (Make My Profile Visible to)
       const options = radios.map(radioText);
       const checked = radios.find(r => r.getAttribute('aria-checked') === 'true' || r.checked === true);
       add(e, 'radio', {options, value: checked ? radioText(checked) : ''});
-    } else if (e.hasAttribute('ui5-date-picker')) add(e, 'date', {value: e.getAttribute('value') || ''});
+    } else if (e.type === 'checkbox') add(e, 'checkbox', {value: e.checked ? 'Yes' : ''});
+    else if (e.hasAttribute('ui5-date-picker')) add(e, 'date', {value: e.getAttribute('value') || ''});
     else if (e.getAttribute('placeholder') === 'MM/DD/YYYY' && !e.getRootNode().host) add(e, 'date');
     else if (e.tagName === 'TEXTAREA') add(e, 'textarea');
     else if (/_input$/.test(e.id)) {
@@ -885,7 +1001,8 @@ def _questions(page: Any) -> tuple[list[FormQuestion], dict[str, dict[str, Any]]
         fields["sf:" + f["key"]] = f
         questions.append(FormQuestion(
             label=f["label"], field_name="sf:" + f["key"],
-            type={"select": "select", "radio": "radio", "textarea": "textarea", "date": "date"}.get(f["kind"], "text"),
+            type={"select": "select", "radio": "radio", "textarea": "textarea", "date": "date",
+                  "checkbox": "boolean"}.get(f["kind"], "text"),
             required=bool(f["required"]), options=options, section="eeoc" if _EEO_RE.search(f["label"]) else "questions",
             searchable=f["kind"] == "select" and len(options) >= 90,
             max_length=f.get("max") if f["kind"] in ("text", "textarea") else None))
@@ -921,6 +1038,8 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
                                                                               search=a.value[:24]))
         elif f["kind"] == "radio":
             ok = _choose_radio(page, key, a.value)
+        elif f["kind"] == "checkbox":
+            ok = _tick_box(page, key, a.value)
         elif f["kind"] == "date":
             ok = _type(page, key, _mmddyyyy(a.value), slow=True)
         else:
@@ -928,6 +1047,17 @@ def _fill(page: Any, answers: list[Any], fields: dict[str, dict[str, Any]], ctx:
         results.append(common.FieldResult(a.field, a.label, ok, a.value, "" if ok else "not taken"))
         ctx.pause()
     return results
+
+
+def _tick_box(page: Any, key: str, value: str) -> bool:
+    """A single checkbox: ticked for a yes, left for a no. The box itself is hidden behind its label (SPX, 2026-12-26)."""
+    box = _el(page, key)
+    try:
+        if re.fullmatch(r"(?i)\s*(no|false|unchecked)?\s*", value or ""):
+            return not box.is_checked()
+        return common.tick(box)
+    except Exception:
+        return False
 
 
 def _found_again(page: Any, f: dict[str, Any], others: set[str]) -> Optional[dict[str, Any]]:
@@ -1242,6 +1372,11 @@ def _fill_schools(page: Any, ctx: FlowContext) -> list[Any]:
     done: set[int] = set()
     heads = _sections(page)
     section = next((s for s in heads if _SCHOOL_SECTION_RE.search(s)), None)
+    if section is None and any(re.search(r"(?i)^school\s*(-\s*)?name\b", f.get("label") or "")
+                               for f in _read(page).get("fields", [])):
+        # one school asked in the form's own questions, which the answers fill: NYPA's Job-Specific "School Name",
+        # "School - Major"... (2026-12-26) has no rows, and both schools were reported as "couldn't finish"
+        return results
     if section is None and heads:
         section = "Formal Education"
     if section is None:  # no sections at all, so no school rows: McDonald's Quick Apply (2026-12-17) reported both
@@ -1389,22 +1524,91 @@ def _form(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
     if saved:
         note += " The draft is saved."
-    apply_buttons = _visible(page, '[id$="_submitBtn"]')
-    if ctx.submit and saved and not (broken or missing or failed) and len(apply_buttons) == 1 and not captcha_visible(page):
+    quick = _visible(page, "#fbqa_apply")
+    apply_buttons = quick or _visible(page, '[id$="_submitBtn"]')
+    if quick:
+        # Quick Apply saves no draft: its account boxes are filled, its privacy statement accepted, and the page shows
+        # no error and no "I'm not a robot" box instead (Vatsal, 2026-12-26: "yes", helper clicks it like a saved draft)
+        empty = _empty_account_fields(page)
+        errors = common.visible_errors(page.main_frame)
+        robot = checkbox_captcha(page)
+        if empty:
+            note += " Fill in: " + "; ".join(empty) + "."
+        if "privacy pending" in out.done:
+            note += " Accept the data privacy statement (Terms of Use) first."
+        if errors:
+            note += " The page shows: " + "; ".join(errors[:2]) + "."
+        if robot:  # SPX's Quick Apply (2026-12-26)
+            note += " It has an \"I'm not a robot\" box: tick it (helper never does, rule 6), then click Apply."
+        ready = not (empty or "privacy pending" in out.done or errors or robot)
+    else:
+        ready = saved
+    clicked = False
+    if ctx.submit and ready and not (broken or missing or failed) and len(apply_buttons) == 1 and not captcha_visible(page):
         # Vatsal, 2026-12-23: "if the draft is saved successfully, click apply automatically without waiting for me".
         # One click, never another (rule 10): recorded before the click, and used up here
-        ctx.say("The draft is saved and nothing is missing: helper clicks 'Apply' once.")
+        ctx.say("Quick Apply is filled and nothing is missing: helper clicks 'Apply' once." if quick else
+                "The draft is saved and nothing is missing: helper clicks 'Apply' once.")
         ctx.submit = False
         ctx.on_submit_click()
         try:
             apply_buttons[0].click(timeout=10000)
+            clicked = True
         except Exception:
             ctx.say("helper couldn't click 'Apply': click it yourself in the window.")
+        if quick and clicked and _refused_as_existing(page):
+            # Hubbell (2026-12-26): the account exists, so Quick Apply sent nothing. helper signs in and fills the
+            # application; its Apply is his now (rule 10: helper's one click is used)
+            out.done.add("exists")
+            ctx.on_account("created")
+            ctx.say("SuccessFactors refused Quick Apply's Apply: 'Account Already Exists', so nothing was sent. helper "
+                    "signs in and fills the application again; Apply is yours this time (helper clicked it once).")
+            return False
     else:
-        held = (" helper clicks Apply itself only after a saved draft with nothing missing." if ctx.submit else "")
+        held = ""
+        if ctx.submit:
+            held = (" helper clicks Quick Apply's Apply itself only when nothing is missing." if quick else
+                    " helper clicks Apply itself only after a saved draft with nothing missing.")
         ctx.say("helper stops here: review the application in the window and click 'Apply' yourself."
                 f"{note}{held}")
-    return _wait_at_apply(page, ctx) != "changed"
+    result = _wait_at_apply(page, ctx)
+    if quick and result == "confirmed":
+        # Quick Apply's Apply made the account, whoever clicked it (SPX's, behind its robot box, was his): the
+        # company's next window signs in (2026-12-26)
+        _note_created(out, ctx)
+    return result != "changed"
+
+
+def _refused_as_existing(page: Any, seconds: float = 12) -> bool:
+    """After Quick Apply's Apply: the page came back with "Account Already Exists" over the same form."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        page.wait_for_timeout(1000)
+        if is_confirmation(page) or _stage(page) == "passcode":
+            return False
+        if _EXISTS_PAGE_RE.search(_text(page, 4000)) and _visible(page, "#fbqa_apply"):
+            return True
+    return False
+
+
+# Quick Apply's account boxes; the middle name is optional
+_ACCOUNT_FIELDS = (("#fbclc_userName", "Email Address"), ("#fbclc_emailConf", "Retype Email Address"),
+                   ("#fbclc_pwd", "Choose Password"), ("#fbclc_pwdConf", "Retype Password"),
+                   ("#fbclc_fName", "First Name"), ("#fbclc_lName", "Last Name"),
+                   ("#fbclc_country", "Country/Region of Residence"))
+
+
+def _empty_account_fields(page: Any) -> list[str]:
+    """The visible account boxes on a Quick Apply page that are still empty (their values are never read out)."""
+    empty = []
+    for sel, name in _ACCOUNT_FIELDS:
+        boxes = _visible(page, sel)
+        try:
+            if boxes and not boxes[0].evaluate("e => !!(e.value || '').trim()"):
+                empty.append(name)
+        except Exception:
+            empty.append(name)
+    return empty
 
 
 def _save_draft(page: Any) -> bool:
@@ -1425,14 +1629,17 @@ def _save_draft(page: Any) -> bool:
 
 def _wait_at_apply(page: Any, ctx: FlowContext) -> str:
     """At Apply, Vatsal reviews and applies: 'confirmed', 'changed' (he left the page) or 'timeout'."""
-    path = urlparse(page.url).path
+    path, start = urlparse(page.url).path, _stage(page)
     deadline = time.monotonic() + ctx.wait_seconds
     while time.monotonic() < deadline:
         if is_confirmation(page):
             return "confirmed"
         if ctx.go_on():
             return "changed"
-        if urlparse(page.url).path != path and _stage(page) != "form":
+        stage = _stage(page)
+        # another step on the same address counts too: Landis+Gyr's Quick Apply Apply led to its passcode page at
+        # /careers, the form's own path, and the window waited instead of reading the code (2026-12-26)
+        if (urlparse(page.url).path != path and stage != "form") or stage not in (start, "form", "unknown"):
             page.wait_for_timeout(2000)
             return "confirmed" if is_confirmation(page) else "changed"
         page.wait_for_timeout(int(ctx.poll_seconds * 1000))

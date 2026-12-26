@@ -2359,3 +2359,19 @@ synonyms:
       - "pnwer: authored 21 of the repo's 22 hand-written commits; the repo was transferred to PNWER's GitHub organization at handover"
     approved: true
     note: Added 2026-12-25 for Chartway Credit Union's Summer Internship - Core Developer, req2372 ("hands-on experience with code control, versioning, and cataloging PowerOn programs"). Git-based versioning of his own code (commits, reviewed merges, tagged releases); no PowerOn or Symitar code-control tooling is claimed.
+
+  - term: Google Test
+    evidence:
+      - "deskscope: covered it with 238 GoogleTest tests (each hand-written stage against OpenCV, geometry through a synthetic camera, C++ preprocessing against PyTorch), CI on Ubuntu and macOS"
+      - "deskscope allowed tech: GoogleTest; skills: GoogleTest (Tools & Platforms)"
+    approved: true
+    note: Added 2026-12-26 for Auria's Junior Software Developer ("Experience with Boost, Google Test, Google Mock, or Python"). The posting's spelling of GoogleTest, the C++ test framework behind Deskscope's 238 tests; Google Mock and Boost are not claimed.
+
+  - term: Model Deployment
+    evidence:
+      - "kalini_ml: model optimization (40% inference speedup, Flask APIs, production deployment)"
+      - "investment_prediction: production Flask REST API for the LSTM/GRU time-series forecasting platform"
+      - "housing_price: ensemble regression model served through a Flask web interface with a PostgreSQL backend"
+      - "already approved: Model Serving"
+    approved: true
+    note: Added 2026-12-26 for Mativ's Data Science and Business Analytics Intern ("Experience with software and model engineering concepts such as versioning, model deployment and model retraining"). The posting's name for deploying his trained models behind Flask APIs and web interfaces, including Kalini's production deployment; no model retraining pipelines or MLOps platform work is claimed.

@@ -163,7 +163,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("terms_consent", r"\bhereby (declare|certify)\b.{0,80}\binformation\b.{0,80}\b(true|accurate|correct)\b", 0.9),
     # "I agree to isolved Talent Acquisition's Privacy Policy." (BE&K's ApplicantPro, 2026-12-23): no "the"
     ("terms_consent", r"^\W*I\s+agree\s+to\s+[^.]{0,60}\b(privacy (policy|notice|statement)|terms of (use|service))\W*$", 0.9),
-    ("terms_consent", r"\b(read and accept|accept the|acknowledge (the|that)|agree to the)\b.{0,100}\b(privacy|terms|notice|"
+    # "Do you agree to these terms?" (SPX's SuccessFactors acknowledgment, 2026-12-26)
+    ("terms_consent", r"\b(read and accept|accept the|acknowledge (the|that)|agree to (the|these|this|our))\b.{0,100}\b(privacy|terms|notice|"
                       r"policy|conditions)\b|\b(privacy|data protection) (notice|policy)\b.{0,60}\b(accept|acknowledge|"
                       r"agree|consent)\b|\bconfirm\b.{0,40}\b(read|agree)\b.{0,60}\b(privacy|notice|nda|"
                       r"non-?disclosure|terms|policy)\b"  # Shopify: "confirm you've read our applicant privacy notice"
@@ -321,8 +322,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # not "T-Mobile" (2026-11-16), and not a question that only mentions one: Voya's "Do you have the capability to
     # successfully Work From Home if required (i.e. internet access, dedicated phone line, ...)" got the number
     # (2026-11-30)
-    ("phone", r"^(?!\s*(do|are|can|will|have|would)\b)(?!.*\bwork from home\b).*(\bphone\b|(?<!t-)\bmobile\b|\bcell\b)",
-     0.9),
+    # SuccessFactors' "Home telephone" and "Day time telephone" (Yazaki, 2026-12-26)
+    ("phone", r"^(?!\s*(do|are|can|will|have|would)\b)(?!.*\bwork from home\b).*(\b(tele)?phone\b|(?<!t-)\bmobile\b"
+              r"|\bcell\b)", 0.9),
     ("linkedin_url", r"\blinked ?in\b", 0.95),
     ("github_url", r"\bgit ?hub\b", 0.95),
     ("portfolio_url", r"\bportfolio\b|\bpersonal (web)?site\b|\bwebsite\b|\bweb ?site\b|\bblog\b", 0.88),

@@ -565,6 +565,34 @@ def test_the_application_page_is_never_a_confirmation(page: Any) -> None:
     assert sf.is_confirmation(page) is True
 
 
+def test_the_postings_own_apply_button_beats_a_menu_link_to_the_job_search(page: Any) -> None:  # SPX, 2026-12-26
+    page.set_content("<header><a href='https://careers.example.test/search/?createNewAlert=false&q=' title='Apply Now' "
+                     "target='_blank'>Apply Now</a></header><h1>Software Engineering Intern</h1>"
+                     "<a class='btn apply dialogApplyBtn' href='/talentcommunity/apply/1448606800/?locale=en_US'>"
+                     "Apply now &raquo;</a>")
+    assert "talentcommunity/apply" in sf._apply_link(page).get_attribute("href")
+    page.set_content("<header><a href='/search/'>Apply Now</a></header><button>Apply</button>")
+    assert sf._apply_link(page).inner_text() == "Apply"  # a menu link to the search is never the Apply button
+
+
+def test_a_generic_label_takes_the_question_in_the_heading_row_above(page: Any) -> None:  # Hubbell, 2026-12-26
+    def row(qid: str, question: str) -> str:
+        return (f"<tr><th>&nbsp;</th><td><div role='heading' aria-level='2'>{question}</div></td></tr>"
+                f"<tr><th><label for='tor__{qid}'>Please select one of the options<span class='required'>*</span>"
+                f"</label></th><td><input aria-label='Please select one of the options' role='combobox' "
+                f"aria-required='true' id='{qid}_input'><button id='{qid}_selectButton'>v</button></td></tr>")
+    page.set_content("<table>" + row("q1", "Are you legally authorized to work in United States?")
+                     + "<tr><th><label for='sal'>What are your salary requirements?</label></th><td><input id='sal_input'>"
+                     "<button id='sal_selectButton'>v</button></td></tr>"
+                     "<tr><th><label for='tor__q2'>Please select one of the options</label></th><td>"
+                     "<input aria-label='Please select one of the options' id='q2_input'><button id='q2_selectButton'>v"
+                     "</button></td></tr>" + row("q3", "Are you related to anyone that works for Hubbell?") + "</table>")
+    labels = [f["label"] for f in sf._read(page)["fields"]]
+    assert labels[0] == "Are you legally authorized to work in United States?"
+    assert labels[2] == "Please select one of the options"  # the row above is another question's box: no guess
+    assert labels[3] == "Are you related to anyone that works for Hubbell?"
+
+
 def test_documents_already_attached_are_not_uploaded_again(page: Any) -> None:
     # Armstrong (2026-12-07): its boxes say "Resume" and "Cover letter", and the attached resume read as missing
     def docs(resume: str, letter: str) -> dict[str, bool]:
@@ -666,6 +694,28 @@ def test_a_site_survey_over_the_posting_is_dismissed_before_apply(page: Any, tmp
     assert page.url.startswith("https://career4.successfactors.com/career?company=skymock")
 
 
+def test_an_apply_click_that_leaves_the_posting_opens_its_own_link(page: Any, tmp_path: Path) -> None:
+    # Sephora (2026-12-26): its floating Apply menu took the click and the posting stayed as it was
+    posting = ("<body><h1>Intern, Applied AI</h1><a class='btn apply dialogApplyBtn' "
+               "href='/talentcommunity/apply/1371172855/?locale=en_US' onclick='return false'>Apply now</a></body>")
+    applied = "<body><h2>Create an Account</h2><input id='fbclc_userName'></body>"
+    page.route("https://jobs.sephmock.example/**", lambda route: route.fulfill(
+        status=200, content_type="text/html", body=applied if "/talentcommunity/apply/" in route.request.url else posting))
+    page.goto("https://jobs.sephmock.example/USA/job/San-Francisco-Intern-Applied-AI/1371172855/?ats=successfactors")
+    said: list[str] = []
+    assert sf._posting(page, flow(said, _files(tmp_path))) is True
+    assert "/talentcommunity/apply/1371172855/" in page.url and not said
+
+
+def test_a_form_asking_one_school_in_its_own_questions_adds_no_rows(page: Any, tmp_path: Path) -> None:
+    # NYPA (2026-12-26): "Education Background" is part of Job-Specific Information, with no rows to add
+    page.set_content("<div id='p_topBar'>Profile Information</div><div id='q_topBar'>Job-Specific Information</div>"
+                     "<div class='RCMFormField'><label for='n_txtFld'>* School Name</label><input id='n_txtFld'></div>"
+                     "<div class='RCMFormField'><label for='m_txtFld'>* School - Major</label><input id='m_txtFld'></div>")
+    said: list[str] = []
+    assert sf._fill_schools(page, flow(said, _files(tmp_path))) == []
+
+
 # Quick Apply as McDonald's draws it (2026-12-17): the account fields, then plain tor__f... boxes labelled by <label for>
 # with the star last, SuccessFactors' dropdowns, a radio group of plain radios, the documents, and one Apply for all.
 # The radios are SAP's fd-radio inputs, hidden behind their labels (PACCAR and Skyworks, 2026-12-17: clicking the input
@@ -759,6 +809,141 @@ def test_a_quick_apply_page_is_filled_below_its_account_fields_and_left_at_apply
     assert "couldn't finish" not in stop  # no school section here, so no school is reported unfinished
     assert not any(r.detail == "no row for it" for r in out.results)
     assert out.account != "created"  # nothing was made: the next run doesn't sign in to an account that isn't there
+
+
+def _quick_ctx(said: list[str], tmp_path: Path, clicks: list[int], **applicant: str) -> Any:
+    ctx = flow(said, _files(tmp_path), eeo=True)
+    real_plan = ctx.plan
+
+    def plan(qs: list[Any]) -> list[Any]:
+        answers = real_plan(qs)
+        for a in answers:
+            if a.label == "Gender":  # the sample profile leaves gender empty
+                a.kind, a.value = "auto", "Male"
+        return answers
+
+    ctx.plan = plan
+    ctx.submit, ctx.on_submit_click = True, lambda: clicks.append(1)  # auto mode
+    ctx.applicant = {**ctx.applicant, **applicant}
+    return ctx
+
+
+def test_auto_mode_clicks_a_clean_quick_apply_once(page: Any, tmp_path: Path) -> None:
+    # Vatsal, 2026-12-26 ("yes"): Quick Apply saves no draft, so helper clicks its Apply once nothing is missing
+    page.goto(SF_HOME)
+    page.set_content(_QUICK_APPLY)
+    said: list[str] = []
+    clicks: list[int] = []
+    ctx = _quick_ctx(said, tmp_path, clicks)
+    sf._create(page, ctx, sf.FlowResult())
+    assert page.title() == "applied" and clicks == [1]
+    assert ctx.submit is False  # used up: never a second click (rule 10)
+    assert any("Quick Apply is filled and nothing is missing" in s for s in said)
+
+
+def test_a_quick_apply_with_an_empty_account_box_is_left_at_apply(page: Any, tmp_path: Path) -> None:
+    page.goto(SF_HOME)
+    page.set_content(_QUICK_APPLY)
+    said: list[str] = []
+    clicks: list[int] = []
+    sf._create(page, _quick_ctx(said, tmp_path, clicks, last=""), sf.FlowResult())
+    assert page.title() != "applied" and clicks == []
+    stop = next(s for s in said if "click 'Apply' yourself" in s)
+    assert "Fill in: Last Name." in stop and "only when nothing is missing" in stop
+
+
+_SIGN_IN_BOX = """<a href='javascript:void(0)' onclick="openSignInModal()">Please sign in</a>
+<script>function openSignInModal() { document.getElementById('box').hidden = false; }</script>
+<div id='box' role='dialog' hidden><input type='text' id='m_user'><input type='password' id='m_pw'>
+<button onclick="document.body.innerHTML='<h1>Signed in</h1>'">Sign In</button></div>"""
+
+
+def test_a_quick_apply_for_a_known_account_signs_in_first(page: Any, tmp_path: Path) -> None:
+    # Hubbell (2026-12-26): six windows filled the account boxes for an account the first one had made, and Quick
+    # Apply's Apply came back "Account Already Exists" with nothing sent
+    page.goto(SF_HOME)
+    # CRH's link says "EXISTING USER LOGIN"; it opens the same box
+    page.set_content(_QUICK_APPLY.replace("<body>", "<body>" + _SIGN_IN_BOX.replace("Please sign in",
+                                                                                     "EXISTING USER LOGIN")))
+    said: list[str] = []
+    out = sf.FlowResult()
+    clicks: list[int] = []
+    ctx = _quick_ctx(said, tmp_path, clicks)
+    ctx.has_account = True
+    assert sf._create(page, ctx, out) is True
+    assert page.inner_text("h1") == "Signed in" and out.account == "signed in" and clicks == []
+
+
+def test_a_quick_apply_refused_as_an_existing_account_signs_in_and_leaves_apply_to_him(page: Any,
+                                                                                     tmp_path: Path) -> None:
+    page.goto(SF_HOME)
+    refused = ("<body>" + _SIGN_IN_BOX).replace("<a href", "<div id='banner'></div><a href")
+    page.set_content(_QUICK_APPLY.replace("<body>", refused).replace(
+        "onclick=\"document.title='applied'; return false;\"",
+        "onclick=\"document.getElementById('banner').innerText='Account Already Exists'; return false;\""))
+    said: list[str] = []
+    out = sf.FlowResult()
+    clicks: list[int] = []
+    ctx = _quick_ctx(said, tmp_path, clicks)
+    assert sf._create(page, ctx, out) is True  # the flow goes on: nothing was sent
+    assert clicks == [1] and ctx.submit is False and "exists" in out.done
+    assert any("Account Already Exists" in s and "nothing was sent" in s for s in said)
+    assert sf._create(page, ctx, out) is True  # the next pass signs in through "Please sign in"
+    assert page.inner_text("h1") == "Signed in"
+
+
+def test_a_terms_checkbox_hidden_behind_its_label_is_read_and_ticked(page: Any, tmp_path: Path) -> None:
+    # SPX's Quick Apply (2026-12-26): "Do you agree to these terms?" is SAP's fd checkbox; helper never read it, and
+    # the page said "is required"
+    page.goto(SF_HOME)
+    page.set_content("""<style>[data-sf-fd-name=checkbox]{position:absolute;opacity:0;width:0;height:0;margin:0}</style>
+<table><tr><th><label id='label_ack' for='tor__fCandidateAcknowledgement'>Do you agree to these terms?
+<span class='required'>*</span></label></th><td><input type='hidden' name='tor__fCandidateAcknowledgement_boxpost'>
+<input data-sf-fd-name='checkbox' type='checkbox' name='tor__fCandidateAcknowledgement' id='tor__fCandidateAcknowledgement'
+ aria-label='Do you agree to these terms?' aria-required='true'>
+<label for='tor__fCandidateAcknowledgement' data-sf-fd-name='checkbox__label'><span>&#10003;</span></label></td></tr>
+</table>""")
+    questions, fields, _ = sf._questions(page)
+    ack = next(q for q in questions if "agree to these terms" in q.label)
+    assert ack.type == "boolean" and ack.required
+    said: list[str] = []
+    ctx = flow(said, _files(tmp_path))
+    answers = ctx.plan([ack])
+    assert answers[0].kind == "auto"  # his acknowledgments are helper's to tick (Vatsal, 2026-11-28)
+    results = sf._fill(page, answers, fields, ctx)
+    assert results[0].ok and page.locator("#tor__fCandidateAcknowledgement").is_checked()
+
+
+def test_an_account_made_with_the_long_password_signs_in_with_it_in_the_same_run(page: Any) -> None:
+    # 2026-12-26: the account step typed the long password (its rules asked for 13+), and a sign-in that follows in
+    # the same window would have typed the usual one
+    from helper.adapters.workday import Credentials as LongCredentials
+
+    noted: list[bool] = []
+    creds = LongCredentials("alex@mockmail.test", "short-pw-11", long_password="a-longer-password-16",
+                            note_long=lambda: noted.append(True))
+    page.goto(SF_HOME)
+    page.set_content("<h2>Create an Account</h2><p>Password must be at least 13 characters long.</p>"
+                     "<input id='fbclc_userName'><input id='fbclc_pwd' type='password'>"
+                     "<input id='fbclc_pwdConf' type='password'>")
+    ctx = flow([], Path("unused.pdf"))
+    ctx.credentials = creds
+    sf._create(page, ctx, sf.FlowResult())
+    assert noted == [True] and creds.uses_long
+    assert sf._password_for(creds) == ("a-longer-password-16", True)
+
+
+def test_a_sign_in_button_under_its_styled_spans_still_signs_in(page: Any) -> None:
+    # Sephora (2026-12-26): the spans around Sign In took helper's click; the timeout once ended the fill and closed the
+    # window. The click never landed, so the button gets its own click event
+    page.goto(SF_HOME)
+    page.set_content("<h2>Sign In</h2><input id='username'><input id='password' type='password'>"
+                     "<span class='aquabtn'><span><button onclick=\"document.body.innerHTML='<h1>Welcome</h1>'\">"
+                     "Sign In</button></span></span><span style='position:fixed;inset:0;z-index:9'></span>")
+    said: list[str] = []
+    out = sf.FlowResult()
+    assert sf._sign_in(page, flow(said, Path("unused.pdf"), has_account=True), out) is True
+    assert page.inner_text("h1") == "Welcome" and out.account == "signed in"
 
 
 def test_a_new_account_whose_passcode_never_came_is_not_noted(page: Any, tmp_path: Path) -> None:

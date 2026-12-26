@@ -799,7 +799,9 @@ def check_all(paths: Paths, cfg: Any, found: list[Found], limit: int = 100) -> N
         f.location = job.location or f.location
         f.eligibility = {"recommendation": e.recommendation, "grad_date": e.grad_date,
                          "blockers": [x.message for x in e.flags if x.level == "blocker"],
-                         "warnings": [x.message for x in e.flags if x.level == "warning"]}
+                         # a possible duplicate is only a note, but the hunt has to see it before picking (Chiesi on
+                         # its two SuccessFactors sites, 2026-12-26)
+                         "warnings": [x.message for x in e.flags if x.level == "warning" or x.id == "possible_duplicate"]}
 
     feeds = [f for f in found[:limit] if f.ats in ("greenhouse", "lever", "ashby", "workday", "smartrecruiters")]
     pages = [f for f in found[:limit] if f not in feeds]  # company sites open a hidden browser: one at a time

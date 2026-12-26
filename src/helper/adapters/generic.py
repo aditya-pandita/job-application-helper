@@ -554,10 +554,14 @@ def as_spelled(name: str, text: str) -> str:
     return max(sorted(set(found)), key=found.count) if found else name.title()
 
 
-def paycor_employer(page_title: str) -> str:
-    """Paycor Recruiting's page title names the employer: "Careers | Atlas Oil" (recruitingbypaycor.com, 2026-12-19)."""
+def paycor_employer(page_title: str, text: str = "") -> str:
+    """Paycor Recruiting's page title names the employer: "Careers | Atlas Oil" (recruitingbypaycor.com, 2026-12-19).
+    A page with no title (Auria, 2026-12-26) still opens its description with Paycor's "<Employer> is looking to hire"."""
     m = re.match(r"(?i)\s*careers?\s*[|:-]\s*(\S.*?)\s*$", page_title or "")
-    return m.group(1) if m else ""
+    if m:
+        return m.group(1)
+    m = re.search(r"(?m)^\s*([A-Z][\w&.,'-]*(?: [A-Z&][\w&.,'-]*){0,4})[\s\xa0]+is looking to hire\b", text or "")
+    return m.group(1).strip() if m else ""
 
 
 _ADP_HEADER_SKIP = re.compile(r"(?i)^(join our talent community|if you are unable to complete this application\b)")
@@ -721,7 +725,7 @@ def _read_posting(page: Any) -> tuple[str, str, str]:
     if host.endswith("jobvite.com"):  # Jobvite is the hiring site: its h1 is "McKinstry Careers" (2026-12-04)
         title, company = jobvite_title(data, title, company)
     if host.endswith("recruitingbypaycor.com"):  # Paycor is the hiring site: "Careers | Atlas Oil" (2026-12-19)
-        company = paycor_employer(data["title"]) or company
+        company = paycor_employer(data["title"], data["text"]) or company
     if re.match(r"career\d*\.successfactors\.|career\d*\.sapsf\.", host):
         title, company = sf_classic_title(page.url, title, company, data["text"])
     if host.endswith(("workforcenow.adp.com", "myjobs.adp.com")):  # ADP is the hiring site: its host and title name

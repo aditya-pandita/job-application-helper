@@ -224,11 +224,13 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
             text = "; ".join(picks)
         elif a.options:
             best, score = match_option(text, a.options)
-            if (best is None or score < 0.95) and not _PARTIAL_LIST_RE.search(a.options[-1]):
+            if (best is None or score < 0.95) and not _PARTIAL_LIST_RE.search(a.options[-1]) and not a.searchable:
                 problems.append(f"{name}: '{text}' is not one of the options ({', '.join(a.options)})")
                 continue
             # a list that loads more as it scrolls (Select2's "Loading more results…": IBM's Country showed ten
-            # countries, and "United States" was refused, 2026-12-25) is searched on the page for the answer
+            # countries, and "United States" was refused, 2026-12-25) is searched on the page for the answer, and so
+            # is a SuccessFactors list that shows its first entries only (NYPA's School - Country stopped at Saudi
+            # Arabia, and "United States" was refused twice while its session timed out, 2026-12-26)
             text = best if best is not None and score >= 0.95 else text
         a.value, a.kind, a.status, a.confidence = text, "auto", "needs_review", 1.0
         a.source = "Claude draft" if a.type in ("textarea", "text") and not a.options else "Claude (confirm)"
@@ -1414,7 +1416,10 @@ def _ask_claude_midfill(paths: Paths, state: Any, job: Job, answers: list[Planne
 
 # a label that names no question: Westinghouse's export-control "Make Selection Here" (2026-12-09) answers the
 # paragraph above it, so another posting's "Make Selection Here" is a different question
-_GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(please )?(select|choose)( one| an option| here)?"
+# "Please select one of the options" (Hubbell's SuccessFactors labels, 2026-12-26: its Yes was saved and would have
+# answered the next form's sponsorship question)
+_GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(please )?(select|choose)( one( of the (options?"
+                               r"|following))?| an option| an answer| here| from (the )?(list|options|below)| below)?"
                                r"|answer|response|your answer)\W*$"
                                # a field's code name standing in for a label: Paycor's pay-period radio was saved as
                                # "gnewton_section_40_question_60_answer" = Yearly (Dallas Mavericks, 2026-12-23)
@@ -1423,6 +1428,10 @@ _GENERIC_LABEL_RE = re.compile(r"(?i)^\W*(make (a |your )?selection( here)?|(ple
 
 _PLACE_BOUND_RE = re.compile(r"(?i)\bcommutable\b|\bwithin\s+(a\s+)?\d+\s*(-|\s)?miles?\b|\b(do|does) you (currently )?live "
                              r"(in|near|within|around)\b|\b(local|nearby) to\b")
+
+
+_ONE_ROW_RE = re.compile(r"(?i)^\W*(school|college|university|education|degree|employer|job|employment|work experience)"
+                         r"\s*(-|:|\u2013)\s*\w")
 
 
 _BARE_OPTION_RE = re.compile(r"(?i)^\W*(?:yes|no|none(?: of the above)?|other|n/?a|(?:spring|summer|fall|autumn|winter)\b"
@@ -1442,6 +1451,10 @@ def remember(paths: Paths, answers: list[PlannedAnswer]) -> int:
     changed = 0
     for a in answers:
         if a.type not in CHOICE_TYPES or not a.value or a.key in NEVER_REMEMBERED or _GENERIC_LABEL_RE.search(a.label):
+            continue
+        if _ONE_ROW_RE.search(a.label):
+            # one school's or job's box: NYPA's "School - Did you graduate?" No is true of his master's, not of the
+            # Bachelor's a later form's row may ask about (2026-12-26)
             continue
         if _PLACE_BOUND_RE.search(a.label):
             # "Do you live within a commutable distance (50 miles or less) from the required location?" is true for one

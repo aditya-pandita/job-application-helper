@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Optional
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 _HOSTS: list[tuple[str, str]] = [
     ("greenhouse", r"(^|\.)greenhouse\.io$"),
@@ -124,8 +124,9 @@ def normalize_url(url: Optional[str]) -> Optional[str]:
         return None
     parsed = urlparse(url.strip())
     host = (parsed.hostname or "").lower().removeprefix("www.")
+    # "%2C" and "," are one link: careers.yazaki.com/job/Canton-Intern%2C-Software-... came back as new (2026-12-26)
     path = re.sub(r"/(?:apply|application)(?:/(?:applyManually|autofillWithResume|useMyLastApplication))?/?$", "",
-                  parsed.path.rstrip("/"), flags=re.I)
+                  unquote(parsed.path).rstrip("/"), flags=re.I)
     keep: list[str] = []
     for key, value in sorted((k.lower(), v) for k, v in parse_qsl(parsed.query) if k.lower() in _ID_QUERY_KEYS):
         if not any(k.endswith(f"={value}") for k in keep):  # ADP's jobId=<n>&requisitionId=<n> names one job twice

@@ -16,6 +16,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Optional
+from urllib.parse import urlparse
 
 from pydantic import Field
 
@@ -76,11 +77,16 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
     # one job on two of the company's sites: Siemens's Req ID 531443 on jobs.sw.siemens.com (a GUID link) and on
     # siemens.avature.net/.../JobDetail/531443 (2026-12-25). The same id at the same company is the same job
     ids = {job_id_key(i) for i in (job_id, text_job_id(text)) if i} - {""}
+    host = _host(url)
     found: list[Duplicate] = []
     for a in applications:
         a_ats, a_id = a.ats or detect_ats(a.job_url), a.job_id or job_id_from_url(a.job_url)
         a_ids = {job_id_key(i) for i in (a.job_id, job_id_from_url(a.job_url)) if i} - {""}
-        if ids & a_ids and (a_ats != ats or ats == "unknown") and same_company(a.company, company):
+        a_host = _host(a.job_url)
+        # SuccessFactors names one job on career8.successfactors.com and on the company's careers.<x>.com: Teleflex's
+        # Requisition ID 14912 came back from its career site after he'd applied (2026-12-26)
+        other_site = a_ats != ats or ats == "unknown" or bool(host and a_host and host != a_host)
+        if ids & a_ids and other_site and same_company(a.company, company):
             found.append(Duplicate(application=a, kind="exact", reason="same job id on another of the company's sites"))
             continue
         if job_id and a_id and ats == a_ats and ats != "unknown":
@@ -88,15 +94,34 @@ def find_duplicates(url: Optional[str], company: str, role_title: str, applicati
                 found.append(Duplicate(application=a, kind="exact", reason="same job id"))
             continue  # both have ids: different ids are different postings
         a_norm = normalize_url(a.job_url)
+        two_sites = False
         if norm and a_norm:
             if norm == a_norm:
                 found.append(Duplicate(application=a, kind="exact", reason="same link"))
-            continue  # both have links: different links are different postings
-        if (title and place and same_company(a.company, company) and norm_title(a.role_title) == title
-                and _norm_location(a.location) == place):
+                continue
+            # different links are different postings, except SuccessFactors' own site and the company's career
+            # site, which number one job differently (Chiesi's requisition 8046 is 1379730757 on careers.chiesi.com,
+            # 2026-12-26), or a SuccessFactors posting and the company's earlier site (Sephora's "Intern, Applied AI &
+            # Automation": join.sephora.com in his Notion history, jobs.sephora.com now; "You already applied",
+            # 2026-12-26): there the links can't be compared
+            two_sites = "successfactors" in (ats, a_ats) and host != a_host
+            if not two_sites:
+                continue
+        if not (title and same_company(a.company, company) and norm_title(a.role_title) == title):
+            continue
+        a_place = _norm_location(a.location)
+        if place and a_place == place:
+            found.append(Duplicate(application=a, kind="possible", reason=(
+                "same company, title and location on another of its sites (SuccessFactors)" if two_sites
+                else "same company, title and location; no link to compare")))
+        elif two_sites and not (place and a_place):  # a location missing on either: possible, to be checked
             found.append(Duplicate(application=a, kind="possible",
-                                   reason="same company, title and location; no link to compare"))
+                                   reason="same company and title on another of its sites (SuccessFactors)"))
     return found
+
+
+def _host(url: Optional[str]) -> str:
+    return (urlparse(url or "").hostname or "").lower().removeprefix("www.")
 
 
 class Eligibility(StrictModel):
@@ -368,6 +393,9 @@ _CLEARANCE_RE = re.compile(
     # "What You Must Have ... Clearance: Active TS/SCI with willingness to obtain CI Polygraph" (GRVTY, 2026-12-08)
     r"|(?:\bclearance\s*:\s*(?:an?\s+)?|\b(?:active|current)\s+)(?:active\s+|current\s+)?(?:TS/SCI|top secret|secret)\b"
     r"(?![^.\n]{0,40}\b(?:preferred|desired|a plus|nice to have|bonus)\b)"
+    # a posting's header field "Security Clearance: Ability to Obtain" (HII Mission Technologies, 2026-12-26); its
+    # "Security Clearance: None" postings stay open
+    r"|\bsecurity clearance\s*:\s*(?:the\s+)?(?:ability|able|eligib(?:le|ility)|willing(?:ness)?) to obtain\b"
     # "The DevOps team positions require fully cleared individuals" (Amentum, Hanover MD, 2026-11-24)
     r"|\b(?:requires?|required|must be|only)\b[^.\n]{0,10}?\b(?:fully |currently |actively )?cleared "
     r"(?:individuals|candidates|applicants|personnel|people|engineers|staff)\b"

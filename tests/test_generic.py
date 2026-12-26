@@ -2326,6 +2326,9 @@ def test_a_classic_successfactors_posting_names_its_company_and_role() -> None: 
     assert sf_classic_title(url, "Strategic Analytics", "Career8", "The Freeman Company is a global leader")[1] == "Freeman"
     assert paycor_employer("Careers | Atlas Oil") == "Atlas Oil"
     assert paycor_employer("AI Projects Intern") == ""
+    auria = "Remote Status: Hybrid\n\n\nAuria\xa0is looking to hire a Junior Software Developer to join the team!"
+    assert paycor_employer("", auria) == "Auria"  # no page title (2026-12-26)
+    assert paycor_employer("", "We are looking to hire an intern.") == ""
 
 
 def test_a_talentlink_page_names_no_employer_or_role(browser: Any) -> None:  # Spectrum Brands, 2026-12-20

@@ -623,6 +623,47 @@ def test_without_a_link_only_company_title_and_location_together_suggest_a_dupli
     assert levels(e)["possible_duplicate"] == "note" and not e.blocked
 
 
+def test_one_job_on_successfactors_and_on_the_company_career_site_is_caught() -> None:  # 2026-12-26
+    # Yazaki: the stored link spelled its commas "%2C"
+    yazaki = check_url("https://careers.acme.com/job/Canton-Intern,-Software-Engineer-MI/1379258555/?ats=successfactors",
+                       [dup(1, url="https://careers.acme.com/job/Canton-Intern%2C-Software-Engineer-MI/1379258555")])
+    assert levels(yazaki)["duplicate"] == "blocker"
+    # Teleflex: the career site's description names the requisition SuccessFactors' own link carried
+    old = CompanyApplication(id=2, company="Acme", role_title="Software Engineering Intern", status="applied",
+                             date_applied="2026-12-19", job_id="14912", ats="successfactors", job_url=(
+                                 "https://career8.successfactors.com/career?career_ns=job_listing&company=acme"
+                                 "&career_job_req_id=14912"))
+    job = Job(url="https://careers.acme.com/job/Morrisville-Software-Engineering-Intern/1459727500/?ats=successfactors",
+              company="Acme", role_title="Software Engineering Intern", description_text="Requisition ID: 14912\nJoin us.",
+              source="jd_file", fetched_at="2026-12-26")
+    teleflex = check_eligibility(job, CFG, caps=CAPS, applications=[old], profile=PROFILE, today=TODAY)
+    assert levels(teleflex)["duplicate"] == "blocker"
+    # Chiesi: the career site names no requisition, so the same company and title is a possible duplicate
+    chiesi_old = "https://career2.successfactors.eu/career?career_job_req_id=8046&career_ns=job_listing&company=acme"
+    new = "https://careers.acme.com/job/Boston,-MA-Intern,-Data-Science-MA-02108/1379730757/?ats=successfactors"
+    chiesi = check_url(new, [dup(3, url=chiesi_old, role="Intern, Data Science")], role="Intern, Data Science")
+    assert levels(chiesi)["possible_duplicate"] == "note" and not chiesi.blocked
+    other_role = check_url(new, [dup(4, url=chiesi_old, role="Intern, Data Governance")], role="Intern, Data Science")
+    assert "possible_duplicate" not in levels(other_role)
+    elsewhere = check_url(new, [dup(5, url=chiesi_old, role="Intern, Data Science", location="Cary, NC")],
+                          role="Intern, Data Science", location="Boston, MA")
+    assert "possible_duplicate" not in levels(elsewhere)  # another office's opening
+    # two links on one career site stay two postings
+    same_site = check_url(new, [dup(6, url=new.replace("1379730757", "1379730758"), role="Intern, Data Science")],
+                          role="Intern, Data Science")
+    assert not {"duplicate", "possible_duplicate"} & set(levels(same_site))
+    # Sephora: his Notion history has the role on the company's earlier site, and SuccessFactors said "You already
+    # applied" to the same title on its career site
+    earlier = CompanyApplication(id=7, company="Acme", role_title="Intern, Data Science", status="rejected",
+                                 date_applied="2026-11-01", ats="unknown", location="MA",
+                                 job_url="https://join.acme.com/careers/job/790318857421?fbclid=x")
+    sephora = check_url(new, [earlier], role="Intern, Data Science")
+    assert levels(sephora)["possible_duplicate"] == "note"
+    # two links on one career site that isn't SuccessFactors stay two postings
+    plain = check_url("https://join.acme.com/careers/job/790318857422", [earlier], role="Intern, Data Science")
+    assert "possible_duplicate" not in levels(plain)
+
+
 def test_greenhouse_embed_links_compare_by_token() -> None:
     a = "https://boards.greenhouse.io/embed/job_app?for=acme&token=7654321"
     b = "https://boards.greenhouse.io/embed/job_app?for=acme&token=1234567"
@@ -896,6 +937,13 @@ def test_a_clearance_label_naming_ts_sci_blocks() -> None:  # GRVTY, 2026-12-08
     assert grvty.blocked and levels(grvty)["clearance_required"] == "blocker"
     assert "clearance_required" not in levels(check("An active Top Secret clearance is preferred."))
     assert "clearance_required" not in levels(check("We keep secrets management simple with Vault."))
+
+
+def test_a_security_clearance_header_asking_ability_to_obtain_blocks() -> None:  # HII Mission Technologies, 2026-12-26
+    hii = check("Required Travel: 0 - 10%  Employment Type: Part Time/Hourly/Non-Exempt   Security Clearance: Ability to "
+                "Obtain    Level of Experience: Intern", title="Software Engineer Intern")
+    assert hii.blocked and levels(hii)["clearance_required"] == "blocker"
+    assert "clearance_required" not in levels(check("Security Clearance: None   Level of Experience: Intern"))
 
 
 def test_a_posting_in_another_country_is_blocked() -> None:  # GE Aerospace, 2026-11-17: "Remote, Germany"

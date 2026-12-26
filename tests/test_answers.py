@@ -489,6 +489,16 @@ def test_choice_answers_are_remembered_for_later_postings(repo: Path) -> None:
                           type="radio", required=True, kind="auto", value="Yearly", options=["Hourly", "Yearly"],
                           status="needs_review")
     assert remember(paths, [coded]) == 0
+    # nor SuccessFactors' "Please select one of the options" (Hubbell, 2026-12-26: its Yes would have met a sponsorship
+    # question on the next form)
+    vague = PlannedAnswer(field="sf:lbl:please select one of the options@", label="Please select one of the options",
+                          type="select", required=True, kind="unknown", value="Yes", options=["No", "Yes"],
+                          status="needs_review")
+    assert remember(paths, [vague]) == 0
+    # nor one school row's box (NYPA's "School - Did you graduate?", 2026-12-26): true of one school, not the next
+    row = PlannedAnswer(field="sf:grad", label="School - Did you graduate?", type="select", required=True,
+                        kind="unknown", value="No", options=["No", "Yes"], status="needs_review")
+    assert remember(paths, [row]) == 0
     # nor where he lives against one posting's office (Tactile's Minneapolis form, 2026-12-23)
     near = PlannedAnswer(field="q9", label="Do you live within a commutable distance (50 miles or less) from the required "
                          "location?", type="select", required=True, kind="auto", value="No", options=["Yes", "No"],
@@ -635,6 +645,7 @@ def test_t_mobile_in_a_question_is_not_a_phone_number() -> None:  # T-Mobile, 20
     question = q("Have you previously or are you currently working as a contractor for T-Mobile?", "select", ["Yes", "No"])
     assert one(question).key != "phone"
     assert one(q("Mobile phone number")).key == "phone"
+    assert one(q("Home telephone")).key == "phone" and one(q("Day time telephone")).key == "phone"  # Yazaki, 2026-12-26
 
 
 def test_vertiv_s_oracle_wordings() -> None:  # Vertiv on Oracle, 2026-11-19
@@ -2474,6 +2485,10 @@ def test_a_list_that_loads_more_as_it_scrolls_takes_an_answer_past_its_first_pag
     question = q("Country", "select", ["Afghanistan", "Albania"], name="c2")
     plan = AnswerPlan(answers=[one(question).model_copy(update={"kind": "unknown", "value": None})])
     assert "is not one of the options" in _merge(plan, {"answers": [{"field": "c2", "answer": "United States"}]})[0]
+    # a SuccessFactors list that shows only its first 99 entries is searched too (NYPA, 2026-12-26)
+    long = q("School - Country", "select", [f"Country {i}" for i in range(99)], name="sf:country")
+    plan = AnswerPlan(answers=[one(long).model_copy(update={"kind": "unknown", "value": None, "searchable": True})])
+    assert _merge(plan, {"answers": [{"field": "sf:country", "answer": "United States"}]}) == []
 
 
 def test_a_birth_date_question_gets_the_profiles_birth_date_or_its_part() -> None:
