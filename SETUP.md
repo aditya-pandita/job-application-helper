@@ -8,7 +8,7 @@ Plan on about 1 to 2 hours, most of it spent writing your experience list (part 
 - [Part 3: Your settings file (.env)](#part-3-your-settings-file-env)
 - [Part 4: Make it yours (the important part)](#part-4-make-it-yours-the-important-part)
 - [Part 5: Check that it works](#part-5-check-that-it-works)
-- [Part 6: Applying to jobs, day to day](#part-6-applying-to-jobs-day-to-day)
+- [Part 6: Applying to jobs, day to day](#part-6-applying-to-jobs-day-to-day) (including [auto-submit](#auto-submit-let-helper-click-submit-for-you))
 - [Part 7: The job tracker](#part-7-the-job-tracker-optional)
 - [Part 8: When something goes wrong](#part-8-when-something-goes-wrong)
 - [Part 9: Ground rules](#part-9-ground-rules)
@@ -191,7 +191,7 @@ Then run:
 - `default_grad_date`, `alt_grad_date`, `immediate_start_target`, `free_from`: your graduation and availability.
 - `projects_per_resume`, `bullets_per_item`: how much goes on each resume.
 - `submit_mode: review`: helper fills the form and **you** click Submit. This fork ships with review on, and keeping
-  it that way while you start out is strongly recommended.
+  it that way while you start out is strongly recommended. Part 6 explains how to turn on auto-submit later.
 - `latex_engine`: leave `pdflatex` unless your template uses custom fonts (then `xelatex`).
 
 ### 4.6 Claude's rules: `CLAUDE.md`
@@ -271,6 +271,53 @@ Useful requests to Claude: "find new software engineering jobs from the last day
 | Workable, BambooHR, Rippling | Usually show a CAPTCHA or block automated browsers, so finish those by hand. |
 | LinkedIn Easy Apply, Handshake | Not automated. Find the job on the company's own site. |
 
+### Auto-submit: let helper click Submit for you
+
+By default helper fills the form and **you** click Submit. Once you trust it, helper can click Submit itself. It
+does so exactly once per application, and only when it's safe.
+
+**helper only auto-submits when all of these hold** (otherwise it falls back to review and says why):
+
+- The site has enough **clean runs**: applications you submitted in review mode where helper filled every field
+  and nothing needed fixing by hand. The default is 5 per site type (Greenhouse, Lever, Ashby, Workday, company
+  sites).
+- Every required answer came from your profile, a fixed rule, or an answer you approved (`data/answers.yaml`).
+- No drafted answer is still waiting for your review.
+- No eligibility warning and no possible duplicate.
+- No CAPTCHA or verification step appeared.
+- The form shows no errors before Submit.
+
+**Sites that can auto-submit:** Greenhouse, Lever, Ashby, Workday and company career sites (Jobvite and similar
+simple forms). **Always review-only:** iCIMS, Oracle and SuccessFactors. Those stop at Submit for you.
+
+**How to turn it on:**
+
+1. Apply to a handful of jobs in review mode first. `helper stats` shows each site's clean-run count.
+2. To auto-submit **one** application: `helper apply <link> --mode auto`, or tell Claude "apply to <link> with auto
+   submit".
+3. To auto-submit **everything that qualifies**, edit `config.yaml`:
+
+   ```yaml
+   submit_mode: auto                 # helper clicks Submit when every condition above holds
+   drafts_need_review: false         # Claude's drafted free-text answers count as approved (see the warning below)
+   auto_submit_min_clean_runs: 5     # clean review runs a site needs first; lower it once you trust a site
+   auto_submit_min_clean_runs_by_site: {greenhouse: 3, workday: 5}   # optional per-site numbers
+   ```
+
+4. Then hand Claude a list: "apply to these 10 links" or "find new SWE jobs from the last day and apply". helper
+   submits the ones that pass every check and leaves the rest open for you, telling you why each one stopped.
+
+**Before you turn it on, know this:**
+
+- With `drafts_need_review: false`, answers Claude **writes** for free-text questions ("Why do you want to work
+  here?") go in without you seeing them first. They still come only from your experience list, but if you'd rather
+  read them, keep `drafts_need_review: true`. helper will then auto-submit only forms whose answers all came from your
+  profile or approved answers.
+- Auto-submit doesn't change your answers, so get `data/profile.yaml` right first, especially work authorization,
+  sponsorship and salary. A wrong answer there goes out on every application.
+- Read a few of your auto-submitted applications (screenshots in `runs/<run_id>/`) during the first days.
+- To switch it off, set `submit_mode: review` again.
+
 ### Exit codes (what helper is telling Claude)
 
 | Code | Meaning |
@@ -334,7 +381,8 @@ and defense employers. Edit the patterns at the top of the file to change what i
 
 - **Only claim what's true.** helper enforces it: every resume line, letter sentence and answer must come from your
   experience list. Don't add things to the list that you haven't done.
-- **You submit.** Review mode is the default. Read what's in the form before you click Submit.
+- **You submit, unless you turn on auto-submit.** Review mode is the default. With auto-submit on (part 6), helper
+  submits only forms that pass every check, and you should still spot-check what went out.
 - **CAPTCHAs, emailed codes, consent boxes and sign-ins are yours.** helper never solves CAPTCHAs or gets around a
   site's bot checks.
 - **Keep `.env`, `data/profile.yaml`, `data/answers.yaml`, `data/grades.yaml` and `tracker/jobs.db` private.** They're
