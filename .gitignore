@@ -42,3 +42,8 @@ dist/
 
 # Which application accounts use the long password (no secrets)
 data/accounts.yaml
+
+# Job tracker data (personal)
+tracker/jobs.db
+tracker/dashboard.html
+tracker/*.csv
