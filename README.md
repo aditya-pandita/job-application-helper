@@ -1,5 +1,8 @@
 # helper
 
+> **New here? Start with [SETUP.md](SETUP.md).** It explains how helper works and how to make it yours: this repo
+> ships configured for Vatsal, so the experience list, project names and templates need to be replaced first.
+
 From one job posting link, helper builds a tailored one-page resume and a cover letter, fills the application form,
 and logs the application (SQLite first, then Notion and a CSV).
 
@@ -28,8 +31,8 @@ You also need [Claude Code](https://claude.com/claude-code). It is the reasoning
 ### 2. Get the code (about 3 minutes)
 
 ```bash
-git clone https://github.com/vatsalp2008/helper_bot.git
-cd helper_bot
+git clone https://github.com/aditya-pandita/job-application-helper.git
+cd job-application-helper
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/playwright install chromium          # the browser helper fills forms in
