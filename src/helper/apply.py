@@ -168,6 +168,16 @@ def _needed(plan: AnswerPlan, job: Job, state_options: dict[str, Any], paths: Pa
     }
 
 
+def _signer_name() -> str:
+    """The name a hiring-manager note is signed with: the profile's header.name ('' when it can't be read)."""
+    try:
+        from .config import find_root
+
+        return (Profile.model_validate(load_yaml(Paths(find_root()).profile)).header.name or "").strip()
+    except Exception:
+        return ""
+
+
 def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
     """Apply Claude's answers. Every one of them still needs Vatsal's review."""
     problems = []
@@ -193,9 +203,10 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
             continue
         if a.key == "hiring_manager_note":
             words = len(text.split())
-            if not 40 <= words <= 110 or not text.startswith("Hi") or not text.rstrip().endswith("Vatsal Patel"):
+            signer = _signer_name()
+            if not 40 <= words <= 110 or not text.startswith("Hi") or (signer and not text.rstrip().endswith(signer)):
                 problems.append(f"{name}: a hiring-manager note opens with 'Hi,', runs about 60 to 90 words "
-                                f"(this one has {words}), and ends 'Thank you,' then 'Vatsal Patel'")
+                                f"(this one has {words}), and ends 'Thank you,' then '{signer or 'your name'}'")
                 continue
         if a.type == "boolean":
             # one checkbox: its own value ("1", "on") is no choice, the answer says whether to tick it (University of
@@ -224,14 +235,22 @@ def _merge(plan: AnswerPlan, provided: dict[str, Any]) -> list[str]:
             text = "; ".join(picks)
         elif a.options:
             best, score = match_option(text, a.options)
-            if (best is None or score < 0.95) and not _PARTIAL_LIST_RE.search(a.options[-1]) and not a.searchable:
+            if (best is None or score < 0.95) and len(a.options) >= 90 and len(a.options) <= 100:
+                pass  # a long list read only partly (a Residence Country list that stopped at 99 entries): keep the
+                # exact name and let the fill pick it from the full list
+            elif (best is None or score < 0.95) and re.search(r"(?i)country code", a.label or "") \
+                    and re.match(r"\s*\+\d", text):
+                pass  # Oracle's phone-code combobox lists only the code it already holds: keep the code and let the
+                # fill search the full list
+            elif (best is None or score < 0.95) and not _PARTIAL_LIST_RE.search(a.options[-1]) and not a.searchable:
                 problems.append(f"{name}: '{text}' is not one of the options ({', '.join(a.options)})")
                 continue
-            # a list that loads more as it scrolls (Select2's "Loading more results…": IBM's Country showed ten
-            # countries, and "United States" was refused, 2026-12-25) is searched on the page for the answer, and so
-            # is a SuccessFactors list that shows its first entries only (NYPA's School - Country stopped at Saudi
-            # Arabia, and "United States" was refused twice while its session timed out, 2026-12-26)
-            text = best if best is not None and score >= 0.95 else text
+            else:
+                # a list that loads more as it scrolls (Select2's "Loading more results…": IBM's Country showed ten
+                # countries, and "United States" was refused, 2026-12-25) is searched on the page for the answer, and so
+                # is a SuccessFactors list that shows its first entries only (NYPA's School - Country stopped at Saudi
+                # Arabia, and "United States" was refused twice while its session timed out, 2026-12-26)
+                text = best if best is not None and score >= 0.95 else text
         a.value, a.kind, a.status, a.confidence = text, "auto", "needs_review", 1.0
         a.source = "Claude draft" if a.type in ("textarea", "text") and not a.options else "Claude (confirm)"
     return problems
@@ -560,6 +579,9 @@ def fill_run(paths: Paths, cfg: Config, run_id: str, *, dry_run: bool = False, w
         adapter.RESIDENCE.update(state=profile.tier1.address.state, country=profile.tier1.address.country)
     wait = cfg.fill_wait_timeout_minutes if wait_minutes is None else wait_minutes
     mode = state.options.get("submit_mode") or cfg.submit_mode
+    # consents you approved for this job in a batch (`helper approve --consents`): pages planned live, like
+    # Workday's terms box, may tick them too; every other run leaves them for him
+    os.environ["HELPER_CONSENTS_OK"] = "1" if state.options.get("consents_approved") else "0"
     if vatsal_submit:  # Vatsal, 2026-12-07: "submit these. if session timed out, open again and submit again"
         from .tracker.db import now_iso
 
@@ -1012,6 +1034,15 @@ def _submit_watcher(adapter: Any, submit_seen: dict[str, bool], folder: Path) ->
     return watch
 
 
+def _min_clean(cfg: Config, folder: Path, ats: Optional[str]) -> int:
+    """Clean review runs a site needs before helper submits by itself. A run you approved by name in a batch
+    (`helper approve`, 2026-12-09) needs none: his OK for that job is the gate, and every other check still holds."""
+    st = read_json(folder / "state.json") if (folder / "state.json").is_file() else {}
+    if (st.get("options") or {}).get("batch_approved"):
+        return 0
+    return cfg.auto_submit_min_clean_runs_by_site.get(ats, cfg.auto_submit_min_clean_runs)
+
+
 def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: AnswerPlan, results: list[Any], page: Any,
                    form: Optional[Any], adapter: Any, seen: dict[str, bool]) -> list[str]:
     """Spec 10.5: the reasons helper must not submit this run by itself (none means it may)."""
@@ -1077,7 +1108,7 @@ def _auto_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, plan: Answ
     finally:
         conn.close()
     eligibility = read_json(folder / "eligibility.json") if (folder / "eligibility.json").is_file() else {}
-    gate = Gate(ats=job.ats, clean_runs=clean, min_clean_runs=cfg.auto_submit_min_clean_runs, answers=plan.answers,
+    gate = Gate(ats=job.ats, clean_runs=clean, min_clean_runs=_min_clean(cfg, folder, job.ats), answers=plan.answers,
                 results=results, eligibility=eligibility, captcha_seen=seen["captcha"] or _robot_check(page),
                 page_errors=visible_errors(form) if form is not None else ["helper couldn't find the form"],
                 has_submit_button=hasattr(adapter, "submit") and form is not None)
@@ -1294,7 +1325,7 @@ def _flow_blockers(paths: Paths, cfg: Config, folder: Path, job: Job, planned: l
             reasons.append(missing)
         return reasons
     gate = Gate(ats=job.ats, clean_runs=clean,
-                min_clean_runs=cfg.auto_submit_min_clean_runs_by_site.get(job.ats, cfg.auto_submit_min_clean_runs),
+                min_clean_runs=_min_clean(cfg, folder, job.ats),
                 answers=planned, results=result.results, eligibility=eligibility, captcha_seen=False,
                 page_errors=errors, has_submit_button=hasattr(adapter, "submit_review"), best_guesses_ok=True)
     reasons = blockers(gate)
@@ -2369,6 +2400,22 @@ def _enter_emailed_code(page: Any, form: Optional[Any], adapter: Any, from_email
     """Greenhouse's security code at Submit, from Gmail: typed into the code box once. Other sites' code boxes are
     still Vatsal's (helper knows only Greenhouse's code email among the one-page forms)."""
     kind = getattr(adapter, "__name__", "").rsplit(".", 1)[-1]
+    if from_email is not None and kind == "oracle":
+        # Oracle's "Confirm your identity" code after SUBMIT on a site where you have no profile yet (eClerx,
+        # 2026-12-26): the same Oracle code email helper already reads at sign-in. Typed once, then Verify.
+        _say("Oracle emailed a one-time code at Submit; helper is reading it from Gmail (up to 4 minutes).")
+        code = from_email("oracle", time.time() - 600, urlparse(page.url).hostname or "")
+        if not code or not mailcodes.enter_code(page.main_frame, code):
+            return False
+        for _ in range(30):
+            if adapter._stage(page) != "code":
+                break
+            button = adapter._button(page, adapter._VERIFY_RE)
+            if button is not None and adapter._click(page, button):
+                page.wait_for_timeout(1500)
+            else:
+                page.wait_for_timeout(500)
+        return adapter._stage(page) != "code"
     if from_email is None or kind != "greenhouse":
         return False
     _say("The site emailed a security code; helper is reading it from Gmail (up to 4 minutes).")

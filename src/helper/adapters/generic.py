@@ -131,6 +131,7 @@ DISCOVER_JS = r"""
   // cover letter box got the resume (All Options, 2026-11-18); the words next to it name it
   const GENERIC = /^(file[-_ ]?input|file|upload|search|textbox|input|select|combobox|choose)\s*(\.\.\.|…)?$/i;
   const DROP_ZONE = /^(drop|drag|select|choose|browse|upload|attach)\b/i;  // "Drop or select (.doc / .docx / .pdf)"
+  const ICON_TEXT = /^svgs? (are )?not supported/i;  // an icon's fallback words, never a question
   // a required mark the stylesheet draws (::after { content: "*" }) isn't in the text: Rippling marks its custom
   // questions that way, and helper took them for optional ones (apexanalytix, 2026-11-18)
   const starred = el => !!el && el.nodeType === 1 && [el, ...el.querySelectorAll('*')].some(x =>
@@ -179,7 +180,9 @@ DISCOVER_JS = r"""
     if (wrapped) { labelEl = wrapped[1]; return wrapped[0]; }
     if (c.labels && c.labels.length && (!['radio', 'checkbox'].includes(kind) || (kind === 'checkbox' && !members))) {
       const words = text(c.labels[0]);  // a lone checkbox's own label is the question ("I agree to the privacy policy")
-      if (!(kind === 'file' && DROP_ZONE.test(words))) { labelEl = c.labels[0]; return words; }  // Rippling: drop zone
+      // Workable's upload boxes sit in a <label> holding only the icon's fallback text ("SVGs not supported by this
+      // browser."), so the resume box was never found or filled (neurohire, 2026-12-24): read the question nearby
+      if (!(kind === 'file' && DROP_ZONE.test(words)) && !ICON_TEXT.test(words)) { labelEl = c.labels[0]; return words; }
     }
     const group = members ? groupName(members) : '';
     if (group) return group;
@@ -281,6 +284,8 @@ DISCOVER_JS = r"""
     }
     let label = named || c.placeholder || c.name || '';
     label = label.replace(/\s+/g, ' ').trim();
+    // the drop zone's own words read with the question ("Resume Choose file": Workable, 2026-12-24)
+    if (t === 'file') label = label.replace(/\s+(choose (a )?file|or drag and drop|drag and drop|browse)\b.*$/i, '').trim() || label;
     if (!label) return;
     // a question about "this requirement" names it in the text just before its box: IBM's "Can you meet this
     // requirement?" follows "This job role requires the below working arrangement:" and "Hybrid" (2026-12-25)
@@ -1384,6 +1389,32 @@ def jobvite_consent(page: Any, wait_ms: int = 10000) -> bool:
         return False
 
 
+_RESUME_PROMPT_JS = r"""
+() => {
+  // Paylocity opens an "Apply with resume" dialog over the form whose only button uploads a resume to fill the form
+  // from it; the form under it never got filled (Soleo Health, 2026-12-24). Turn the resume-fill box off and close it.
+  const box = document.getElementById('useAttachedResumeToFillOutApplication');
+  if (box && box.checked) box.click();
+  let closed = false;
+  document.querySelectorAll('.modal').forEach(m => {
+    if (m.getClientRects().length && /apply with resume/i.test(m.innerText || '')) { m.remove(); closed = true; }
+  });
+  if (closed) {
+    document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
+    document.body.classList.remove('modal-open');
+  }
+  return closed;
+}
+"""
+
+
+def close_resume_prompt(page: Any) -> bool:
+    try:
+        return bool(page.evaluate(_RESUME_PROMPT_JS))
+    except Exception:
+        return False
+
+
 def _anchored_form(page: Any, timeout_ms: int) -> Optional[Any]:
     """common.find_form's frame, the page itself or a frame it embeds, skipping anchors inside a job-alert sign-up."""
     deadline = time.monotonic() + timeout_ms / 1000
@@ -1438,6 +1469,9 @@ def _profile_form(page: Any) -> Optional[Any]:
 
 def find_form(page: Any, timeout_ms: int = 15000) -> Optional[Any]:
     decline_cookies(page)
+    if "paylocity.com" in (page.url or ""):
+        page.wait_for_timeout(1500)
+        close_resume_prompt(page)
     jobvite_consent(page)
     form = _anchored_form(page, timeout_ms)
     if form is None and eightfold_manual_entry(page):

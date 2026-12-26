@@ -697,6 +697,14 @@ def _choose_pills(block: Any, wanted: list[str]) -> tuple[bool, Optional[str], s
             else:
                 return False, labels[index], f"the site didn't keep the pick on '{labels[index]}'"
         chosen.append(labels[index])
+    # unpick any other selected pill: a refill over a saved draft left both "No" and "Yes" picked (Hunt, 2026-12-26)
+    for i in range(pills.count()):
+        if labels[i] in chosen:
+            continue
+        pill = pills.nth(i)
+        if "cx-select-pill-section--selected" in (pill.get_attribute("class") or ""):
+            pill.click()
+            time.sleep(0.3)
     return True, "; ".join(chosen), ""
 
 

@@ -62,7 +62,7 @@ def blockers(g: Gate) -> list[str]:
         return [REVIEW_ONLY[g.ats]]
     if site_kind(g.ats) not in AUTO_CAPABLE:
         return [f"{g.ats} runs stop before Submit for you"]
-    if g.clean_runs < g.min_clean_runs:
+    if g.min_clean_runs and g.clean_runs < g.min_clean_runs:
         reasons.append(f"{g.ats} has {g.clean_runs} clean review-mode run(s) so far; auto-submit needs "
                        f"{g.min_clean_runs}")
     filled = {r.field: r for r in g.results}
@@ -85,7 +85,10 @@ def blockers(g: Gate) -> list[str]:
     flags = [f.get("message", "") for f in g.eligibility.get("flags", []) if f.get("level") in ("warning", "blocker")]
     if flags:
         reasons.append("eligibility flags: " + "; ".join(m[:90] for m in flags))
-    if g.eligibility.get("duplicates"):
+    # a draft that was never sent (a resume-only run, Affirm 2026-12-09) isn't an application: only sent ones count
+    sent = [d for d in g.eligibility.get("duplicates") or []
+            if ((d.get("application") or {}).get("status") or "applied") not in ("drafted", "filled")]
+    if sent:
         reasons.append("the duplicate check found a matching application")
     if g.captcha_seen:
         reasons.append("a CAPTCHA or verification step appeared")

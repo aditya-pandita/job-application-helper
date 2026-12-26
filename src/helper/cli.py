@@ -835,6 +835,46 @@ def mark(
         conn.close()
 
 
+@app.command()
+@guarded
+def approve(
+    run_ids: Annotated[list[str], typer.Argument(help="Run folders you approved by name in this batch.")],
+    consents: Annotated[bool, typer.Option("--consents", help="You also approved the required consent boxes.")] = False,
+) -> None:
+    """Your batch OK: helper submits exactly these runs itself (auto mode, no clean-run count), and with
+    --consents ticks their required consent boxes. CAPTCHAs, eligibility flags, errors and empty fields still stop it."""
+    from datetime import datetime
+
+    from .answers import affirmative_option
+    from .runs import load_state, read_json, run_dir, save_state, write_json
+
+    paths = _paths()
+    stamp = datetime.now().isoformat(timespec="seconds")
+    for run_id in run_ids:
+        state = load_state(paths, run_id)
+        state.options.update(submit_mode="auto", batch_approved=stamp, consents_approved=bool(consents))
+        save_state(paths, state)
+        plan_path = run_dir(paths, run_id) / "answers_plan.json"
+        changed: list[str] = []
+        if plan_path.is_file():
+            plan = read_json(plan_path)
+            for a in plan.get("answers", []):
+                if consents and a.get("key") == "terms_consent" and a.get("value") in (None, ""):
+                    opts = a.get("options") or []
+                    pick = affirmative_option(opts) if opts and a.get("type") not in ("boolean", "multi_select") else "Yes"
+                    if pick:
+                        a.update(value=pick, kind="auto", status="approved", confidence=1.0,
+                                 source=f"your batch OK ({stamp[:10]})", note=None)
+                        changed.append(f"consent: {a['label'][:70]} -> {pick}")
+                elif a.get("status") == "needs_review" and a.get("value") not in (None, ""):
+                    a["status"] = "approved"
+                    changed.append(f"draft approved: {a['label'][:70]}")
+            write_json(plan_path, plan)
+        typer.echo(f"{run_id}: auto-submit on" + ("; consents approved" if consents else ""))
+        for c in changed:
+            typer.echo(f"  {c}")
+
+
 @app.command("sync-notion")
 @guarded
 def sync_notion(

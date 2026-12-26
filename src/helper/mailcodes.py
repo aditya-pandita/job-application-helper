@@ -39,7 +39,7 @@ USED = Path.home() / ".helper" / "used_code_emails.txt"  # hashes of the Message
 LOCKS = Path.home() / ".helper" / "locks"  # one file per company whose code a window is waiting for (CodeTurn)
 WAIT = 240  # seconds to wait for the email
 POLL = 6
-KINDS = ("oracle", "greenhouse", "workday", "successfactors", "ibmid")
+KINDS = ("oracle", "greenhouse", "workday", "workday_reset", "successfactors", "ibmid")
 
 
 @dataclass
@@ -231,6 +231,15 @@ def match(raw: bytes, req: Request) -> Optional[str]:
         prefix = re.escape(req.hint.strip().rstrip("-"))
         m = re.search(rf"\b{prefix}\s*-\s*(\d{{6}})\b", text) if prefix else None
         return m.group(1) if m else None
+    if req.kind == "workday_reset":
+        # "Reset your password" from the company's Workday (2026-12-25): a link back to the same Workday site
+        if not re.search(r"(?i)password|reset", subject):
+            return None
+        for url in links(plain, markup):
+            parsed = urlparse(url)
+            if (parsed.hostname or "").lower() == req.host.lower() and re.search(r"(?i)reset|password", parsed.path + "?" + (parsed.query or "")):
+                return url
+        return None
     if req.kind == "workday":
         if not re.search(r"(?i)verify|activate|confirm", subject):
             return None

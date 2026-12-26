@@ -99,6 +99,60 @@ greenhouse:  # board names (job-boards.greenhouse.io/<board>)
   - sharkninjaoperatingllc
   - octaura
   - nationallifeinsurancecompany
+  - ramp  # 2026-12-25 board scan
+  - peloton  # 2026-12-25 board scan
+  - pagerduty  # 2026-12-25 board scan
+  - newrelic  # 2026-12-25 board scan
+  - yugabyte  # 2026-12-25 board scan
+  - planetscale  # 2026-12-25 board scan
+  - braze  # 2026-12-25 board scan
+  - attentive  # 2026-12-25 board scan
+  - checkr  # 2026-12-25 board scan
+  - justworks  # 2026-12-25 board scan
+  - motional  # 2026-12-25 board scan
+  - smartsheet  # 2026-12-25 board scan
+  - fireblocks  # 2026-12-25 board scan
+  - blockchain  # 2026-12-25 board scan
+  - calm  # 2026-12-25 board scan
+  - medium  # 2026-12-25 board scan
+  - kickstarter  # 2026-12-25 board scan
+  - tailscale  # 2026-12-25 board scan
+  - fastly  # 2026-12-25 board scan
+  - netlify  # 2026-12-25 board scan
+  - descript  # 2026-12-25 board scan
+  - launchdarkly  # 2026-12-25 board scan
+  - contentful  # 2026-12-25 board scan
+  - algolia  # 2026-12-25 board scan
+  - neo4j  # 2026-12-25 board scan
+  - starburst  # 2026-12-25 board scan
+  - dremio  # 2026-12-25 board scan
+  - imply  # 2026-12-25 board scan
+  - project44  # 2026-12-25 board scan
+  - motive  # 2026-12-25 board scan
+  - bird  # 2026-12-25 board scan
+  - tripactions  # 2026-12-25 board scan
+  - payoneer  # 2026-12-25 board scan
+  - wise  # 2026-12-25 board scan
+  - lithic  # 2026-12-25 board scan
+  - treasuryprime  # 2026-12-25 board scan
+  - adyen  # 2026-12-25 board scan
+  - zuora  # 2026-12-25 board scan
+  - anaplan  # 2026-12-25 board scan
+  - datarails  # 2026-12-25 board scan
+  - merge  # 2026-12-25 board scan
+  - circleci  # 2026-12-25 board scan
+  - buildkite  # 2026-12-25 board scan
+  - jfrog  # 2026-12-25 board scan
+  - dagger  # 2026-12-25 board scan
+  - sigmacomputing  # 2026-12-25 board scan
+  - pendo  # 2026-12-25 board scan
+  - ultimate  # 2026-12-25 board scan
+  - cresta  # 2026-12-25 board scan
+  - observeai  # 2026-12-25 board scan
+  - salesloft  # 2026-12-25 board scan
+  - apollo  # 2026-12-25 board scan
+  - zoominfo  # 2026-12-25 board scan
+  - 6sense  # 2026-12-25 board scan
   # boards renamed (2026-11-23: glean, flatiron, zipline, recursion, arcesium, drw were 404)
   - gleanwork
   - flatironhealth
@@ -106,13 +160,235 @@ greenhouse:  # board names (job-boards.greenhouse.io/<board>)
   - recursionpharmaceuticals
   - arcesiumllc
   - drweng
+  - 2k  # 2026-12-26 board probe
+  - alloy  # 2026-12-26 board probe
+  - billcom  # 2026-12-26 board probe
+  - bitgo  # 2026-12-26 board probe
+  - bungie  # 2026-12-26 board probe
+  - celonis  # 2026-12-26 board probe
+  - collectivehealth  # 2026-12-26 board probe
+  - consensys  # 2026-12-26 board probe
+  - current  # 2026-12-26 board probe
+  - dataiku  # 2026-12-26 board probe
+  - deliveroo  # 2026-12-26 board probe
+  - druva  # 2026-12-26 board probe
+  - elationhealth  # 2026-12-26 board probe
+  - grafanalabs  # 2026-12-26 board probe
+  - homelight  # 2026-12-26 board probe
+  - honeycomb  # 2026-12-26 board probe
+  - hummingbirdregtech  # 2026-12-26 board probe
+  - jetbrains  # 2026-12-26 board probe
+  - make  # 2026-12-26 board probe
+  - melio  # 2026-12-26 board probe
+  - mercari  # 2026-12-26 board probe
+  - pacaso  # 2026-12-26 board probe
+  - poshmark  # 2026-12-26 board probe
+  - postscript  # 2026-12-26 board probe
+  - public  # 2026-12-26 board probe
+  - roofstock  # 2026-12-26 board probe
+  - smartling  # 2026-12-26 board probe
+  - stockx  # 2026-12-26 board probe
+  - sumologic  # 2026-12-26 board probe
+  - tebra  # 2026-12-26 board probe
+  - twistbioscience  # 2026-12-26 board probe
+  - vacasa  # 2026-12-26 board probe
+  - workato  # 2026-12-26 board probe
+  - yotpo  # 2026-12-26 board probe
+  - applovin  # 2026-12-26 board probe
+  - blend  # 2026-12-26 board probe
+  - bloomreach  # 2026-12-26 board probe
+  - cameo  # 2026-12-26 board probe
+  - careem  # 2026-12-26 board probe
+  - carvana  # 2026-12-26 board probe
+  - clever  # 2026-12-26 board probe
+  - dialpad  # 2026-12-26 board probe
+  - doma  # 2026-12-26 board probe
+  - earnin  # 2026-12-26 board probe
+  - everlaw  # 2026-12-26 board probe
+  - fetch  # 2026-12-26 board probe
+  - fleetio  # 2026-12-26 board probe
+  - formlabs  # 2026-12-26 board probe
+  - glossier  # 2026-12-26 board probe
+  - guild  # 2026-12-26 board probe
+  - gympass  # 2026-12-26 board probe
+  - handshake  # 2026-12-26 board probe
+  - honor  # 2026-12-26 board probe
+  - housecall  # 2026-12-26 board probe
+  - instawork  # 2026-12-26 board probe
+  - jusbrasil  # 2026-12-26 board probe
+  - khanacademy  # 2026-12-26 board probe
+  - knock  # 2026-12-26 board probe
+  - komodohealth  # 2026-12-26 board probe
+  - liftoff  # 2026-12-26 board probe
+  - masterclass  # 2026-12-26 board probe
+  - mattermost  # 2026-12-26 board probe
+  - mavenclinic  # 2026-12-26 board probe
+  - metronome  # 2026-12-26 board probe
+  - mixmax  # 2026-12-26 board probe
+  - monzo  # 2026-12-26 board probe
+  - nayya  # 2026-12-26 board probe
+  - nexhealth  # 2026-12-26 board probe
+  - oneskin  # 2026-12-26 board probe
+  - opentable  # 2026-12-26 board probe
+  - pagaya  # 2026-12-26 board probe
+  - pandadoc  # 2026-12-26 board probe
+  - pathstream  # 2026-12-26 board probe
+  - perpay  # 2026-12-26 board probe
+  - pulley  # 2026-12-26 board probe
+  - qualia  # 2026-12-26 board probe
+  - remote  # 2026-12-26 board probe
+  - seatgeek  # 2026-12-26 board probe
+  - simplisafe  # 2026-12-26 board probe
+  - spothero  # 2026-12-26 board probe
+  - stackadapt  # 2026-12-26 board probe
+  - storyblok  # 2026-12-26 board probe
+  - sumup  # 2026-12-26 board probe
+  - taskrabbit  # 2026-12-26 board probe
+  - tempo  # 2026-12-26 board probe
+  - upgrade  # 2026-12-26 board probe
+  - upstart  # 2026-12-26 board probe
+  - yext  # 2026-12-26 board probe
+  - zola  # 2026-12-26 board probe
+  - axios  # added 2026-12-26 (Batch T probe)
+  - buzzfeed  # added 2026-12-26 (Batch T probe)
+  - cultureamp  # added 2026-12-26 (Batch T probe)
+  - fourkites  # added 2026-12-26 (Batch T probe)
+  - gofundme  # added 2026-12-26 (Batch T probe)
+  - oura  # added 2026-12-26 (Batch T probe)
+  - palmetto  # added 2026-12-26 (Batch T probe)
+  - patch  # added 2026-12-26 (Batch T probe)
+  - redwoodmaterials  # added 2026-12-26 (Batch T probe)
+  - route  # added 2026-12-26 (Batch T probe)
+  - uberfreight  # added 2026-12-26 (Batch T probe)
+  - watershed  # added 2026-12-26 (Batch T probe)
   # 404 on 2026-11-23 with no public Greenhouse, Lever or Ashby board found: confluent, retool, grammarly,
   # wayfair, hudsonrivertrading, oldmissioncapital, appliedintuition, chainalysis, marqeta, yelp, huggingface,
   # runwayml, hebbia, tempus, sifive, twosigma, citadel, citadelsecurities (the lists still cover them)
 
 lever:          # company names (jobs.lever.co/<company>); the tracker and the lists add more
   - palantir     # moved from Greenhouse (2026-11-23)
+  - neon  # 2026-12-25 board scan
+  - gopuff  # 2026-12-25 board scan
+  - wealthfront  # 2026-12-25 board scan
+  - anchorage  # 2026-12-25 board scan
+  - logrocket  # 2026-12-25 board scan
+  - zilliz  # 2026-12-25 board scan
+  - veeva  # 2026-12-25 board scan
+  - olo  # 2026-12-25 board scan
+  - pigment  # 2026-12-25 board scan
+  - finch  # 2026-12-25 board scan
+  - tinybird  # 2026-12-25 board scan
+  - metabase  # 2026-12-25 board scan
+  - walkme  # 2026-12-25 board scan
+  - outreach  # 2026-12-25 board scan
+  - alloy  # 2026-12-26 board probe
+  - canvasmedical  # 2026-12-26 board probe
+  - contentsquare  # 2026-12-26 board probe
+  - fly  # 2026-12-26 board probe
+  - fundrise  # 2026-12-26 board probe
+  - jamcity  # 2026-12-26 board probe
+  - kabam  # 2026-12-26 board probe
+  - moonpay  # 2026-12-26 board probe
+  - sonatype  # 2026-12-26 board probe
+  - angellist  # 2026-12-26 board probe
+  - arcadia  # 2026-12-26 board probe
+  - articulate  # 2026-12-26 board probe
+  - greenlight  # 2026-12-26 board probe
+  - nium  # 2026-12-26 board probe
+  - peerspace  # 2026-12-26 board probe
+  - rover  # 2026-12-26 board probe
+  - brilliant  # added 2026-12-26 (Batch T probe)
+  - chownow  # added 2026-12-26 (Batch T probe)
+  - loadsmart  # added 2026-12-26 (Batch T probe)
+  - lyrahealth  # added 2026-12-26 (Batch T probe)
+  - patch  # added 2026-12-26 (Batch T probe)
+  - voltus  # added 2026-12-26 (Batch T probe)
 ashby:          # organization names (jobs.ashbyhq.com/<org>)
+  - plaid  # 2026-12-25 board scan
+  - ramp  # 2026-12-25 board scan
+  - openai  # 2026-12-25 board scan
+  - notion  # 2026-12-25 board scan
+  - snowflake  # 2026-12-25 board scan
+  - miro  # 2026-12-25 board scan
+  - sentry  # 2026-12-25 board scan
+  - airbyte  # 2026-12-25 board scan
+  - temporal  # 2026-12-25 board scan
+  - supabase  # 2026-12-25 board scan
+  - neon  # 2026-12-25 board scan
+  - render  # 2026-12-25 board scan
+  - railway  # 2026-12-25 board scan
+  - replit  # 2026-12-25 board scan
+  - hex  # 2026-12-25 board scan
+  - iterable  # 2026-12-25 board scan
+  - justworks  # 2026-12-25 board scan
+  - linear  # 2026-12-25 board scan
+  - confluent  # 2026-12-25 board scan
+  - zapier  # 2026-12-25 board scan
+  - loom  # 2026-12-25 board scan
+  - clickup  # 2026-12-25 board scan
+  - circle  # 2026-12-25 board scan
+  - opensea  # 2026-12-25 board scan
+  - alchemy  # 2026-12-25 board scan
+  - niantic  # 2026-12-25 board scan
+  - strava  # 2026-12-25 board scan
+  - hinge  # 2026-12-25 board scan
+  - bumble  # 2026-12-25 board scan
+  - tinder  # 2026-12-25 board scan
+  - substack  # 2026-12-25 board scan
+  - patreon  # 2026-12-25 board scan
+  - wiz  # 2026-12-25 board scan
+  - snyk  # 2026-12-25 board scan
+  - 1password  # 2026-12-25 board scan
+  - modal  # 2026-12-25 board scan
+  - anyscale  # 2026-12-25 board scan
+  - fullstory  # 2026-12-25 board scan
+  - launchdarkly  # 2026-12-25 board scan
+  - sanity  # 2026-12-25 board scan
+  - weaviate  # 2026-12-25 board scan
+  - zilliz  # 2026-12-25 board scan
+  - materialize  # 2026-12-25 board scan
+  - influxdata  # 2026-12-25 board scan
+  - redis  # 2026-12-25 board scan
+  - servicetitan  # 2026-12-25 board scan
+  - project44  # 2026-12-25 board scan
+  - keeptruckin  # 2026-12-25 board scan
+  - hopper  # 2026-12-25 board scan
+  - tripactions  # 2026-12-25 board scan
+  - expensify  # 2026-12-25 board scan
+  - novo  # 2026-12-25 board scan
+  - relay  # 2026-12-25 board scan
+  - rho  # 2026-12-25 board scan
+  - unit  # 2026-12-25 board scan
+  - synctera  # 2026-12-25 board scan
+  - column  # 2026-12-25 board scan
+  - moderntreasury  # 2026-12-25 board scan
+  - paddle  # 2026-12-25 board scan
+  - mosaic  # 2026-12-25 board scan
+  - runway  # 2026-12-25 board scan
+  - cube  # 2026-12-25 board scan
+  - causal  # 2026-12-25 board scan
+  - finch  # 2026-12-25 board scan
+  - merge  # 2026-12-25 board scan
+  - nango  # 2026-12-25 board scan
+  - workos  # 2026-12-25 board scan
+  - clerk  # 2026-12-25 board scan
+  - depot  # 2026-12-25 board scan
+  - kong  # 2026-12-25 board scan
+  - wundergraph  # 2026-12-25 board scan
+  - propel  # 2026-12-25 board scan
+  - motherduck  # 2026-12-25 board scan
+  - lightdash  # 2026-12-25 board scan
+  - omni  # 2026-12-25 board scan
+  - hightouch  # 2026-12-25 board scan
+  - posthog  # 2026-12-25 board scan
+  - appcues  # 2026-12-25 board scan
+  - gorgias  # 2026-12-25 board scan
+  - kustomer  # 2026-12-25 board scan
+  - helpscout  # 2026-12-25 board scan
+  - forethought  # 2026-12-25 board scan
+  - apollo  # 2026-12-25 board scan
+  - demandbase  # 2026-12-25 board scan
+  - g2  # 2026-12-25 board scan
   # moved from Greenhouse (2026-11-23)
   - benchling
   - skydio
@@ -128,5 +404,76 @@ ashby:          # organization names (jobs.ashbyhq.com/<org>)
   - insitro
   - cerebras
   - niantic-spatial
+  - acorns  # 2026-12-26 board probe
+  - astronomer  # 2026-12-26 board probe
+  - benchsci  # 2026-12-26 board probe
+  - consensys  # 2026-12-26 board probe
+  - cribl  # 2026-12-26 board probe
+  - dave  # 2026-12-26 board probe
+  - deliveroo  # 2026-12-26 board probe
+  - ledger  # 2026-12-26 board probe
+  - medallion  # 2026-12-26 board probe
+  - nabla  # 2026-12-26 board probe
+  - paxos  # 2026-12-26 board probe
+  - poshmark  # 2026-12-26 board probe
+  - prefect  # 2026-12-26 board probe
+  - sisense  # 2026-12-26 board probe
+  - sonder  # 2026-12-26 board probe
+  - stash  # 2026-12-26 board probe
+  - uipath  # 2026-12-26 board probe
+  - wealthsimple  # 2026-12-26 board probe
+  - affinity  # 2026-12-26 board probe
+  - airwallex  # 2026-12-26 board probe
+  - appfolio  # 2026-12-26 board probe
+  - aptible  # 2026-12-26 board probe
+  - atlan  # 2026-12-26 board probe
+  - attio  # 2026-12-26 board probe
+  - betterup  # 2026-12-26 board probe
+  - bolt  # 2026-12-26 board probe
+  - brightwheel  # 2026-12-26 board probe
+  - bubble  # 2026-12-26 board probe
+  - classdojo  # 2026-12-26 board probe
+  - close  # 2026-12-26 board probe
+  - dispatch  # 2026-12-26 board probe
+  - docker  # 2026-12-26 board probe
+  - envoy  # 2026-12-26 board probe
+  - fathom  # 2026-12-26 board probe
+  - frontapp  # 2026-12-26 board probe
+  - getyourguide  # 2026-12-26 board probe
+  - goodrx  # 2026-12-26 board probe
+  - greenlight  # 2026-12-26 board probe
+  - guild  # 2026-12-26 board probe
+  - handshake  # 2026-12-26 board probe
+  - hubstaff  # 2026-12-26 board probe
+  - ibotta  # 2026-12-26 board probe
+  - incident  # 2026-12-26 board probe
+  - jobber  # 2026-12-26 board probe
+  - knock  # 2026-12-26 board probe
+  - liftoff  # 2026-12-26 board probe
+  - loft  # 2026-12-26 board probe
+  - mindbody  # 2026-12-26 board probe
+  - mux  # 2026-12-26 board probe
+  - opentable  # 2026-12-26 board probe
+  - outschool  # 2026-12-26 board probe
+  - pandadoc  # 2026-12-26 board probe
+  - parafin  # 2026-12-26 board probe
+  - podium  # 2026-12-26 board probe
+  - rebuy  # 2026-12-26 board probe
+  - recharge  # 2026-12-26 board probe
+  - thoughtworks  # 2026-12-26 board probe
+  - upgrade  # 2026-12-26 board probe
+  - whoop  # 2026-12-26 board probe
+  - zip  # 2026-12-26 board probe
+  - angi  # added 2026-12-26 (Batch T probe)
+  - aurorasolar  # added 2026-12-26 (Batch T probe)
+  - capsule  # added 2026-12-26 (Batch T probe)
+  - crusoe  # added 2026-12-26 (Batch T probe)
+  - flock  # added 2026-12-26 (Batch T probe)
+  - grow-therapy  # added 2026-12-26 (Batch T probe)
+  - lyrahealth  # added 2026-12-26 (Batch T probe)
+  - oyster  # added 2026-12-26 (Batch T probe)
+  - patch  # added 2026-12-26 (Batch T probe)
+  - span  # added 2026-12-26 (Batch T probe)
+  - watershed  # added 2026-12-26 (Batch T probe)
 smartrecruiters: []  # company names (jobs.smartrecruiters.com/<company>)
 workday: []     # {host, tenant, site}; the tracker's Workday sites are added at run time

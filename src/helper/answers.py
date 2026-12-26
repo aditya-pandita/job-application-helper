@@ -11,6 +11,7 @@ A GPA question is never filled (rule 3): required ones pause the run.
 from __future__ import annotations
 
 import calendar
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -170,6 +171,10 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                       r"non-?disclosure|terms|policy)\b"  # Shopify: "confirm you've read our applicant privacy notice"
                       # Honeywell Aerospace's Oracle box, 2026-11-20: "I have read the Important Privacy Information"
                       r"|\bI have read\b.{0,60}\b(privacy|terms|notice|policy|disclaimer)\b"
+                      # Reddit's required box, 2026-12-25: "I consent to Reddit collecting ... demographic data surveys"
+                      # (never an SMS, marketing or promotional opt-in: those stay No)
+                      r"|(?!.*\b(?:sms|text messag\w*|marketing|promotional|whatsapp|newsletter)\b)\bI consent to\b"
+                      r".{0,80}\b(collect\w*|process\w*|stor\w*|us(e|ing))\b.{0,100}\b(data|information|surveys?)\b"
                       # Illumio's Ashby form, 2026-11-28: "Arbitration Acknowledgment:" and "GDPR Acknowledgement",
                       # each with the one choice "I Acknowledge/Accept this Statement". Vatsal: helper ticks these
                       # acknowledgments itself, arbitration included ("u dont need me to do that")
@@ -264,7 +269,9 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                              r".{0,220}\b(employ\w*|work\w*|board|trustee)\b", 0.95),
     # Little Caesars, 2026-11-17. Staples (2026-12-02) wrote them apart: "an Agreement with a current/previous employer
     # containing a provision relating to confidentiality of information, non competition, or non solicitation"
-    ("employment_restrictions", r"\bnon[\s-]?compet(e|ition)\b|\bemployment restrictions?\b|\brestrictive covenants?\b|"
+    # "I attest that I have no post-government employment restrictions" is an attestation, not this question
+    # (2026-12-25): data/answers.yaml answers it
+    ("employment_restrictions", r"\bnon[\s-]?compet(e|ition)\b|(?<!government )\bemployment restrictions?\b|\brestrictive covenants?\b|"
                                 r"\bnon[\s-]?solicit|\bcovenant not to compete\b", 0.9),
     # GE Vernova, 2026-11-24: "do you consent to GE Vernova retaining your Candidate profile* to assess your
     # suitability for roles for which you may not have applied, and to contact you by email" went to the email rule
@@ -314,7 +321,8 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("sms_consent", r"\b(receive|send|opt[- ]?in|consent|agree)\b.{0,80}\b(sms|whatsapp|text messag\w*)\b"
                     r"|\b(sms|whatsapp|text messag\w*)\b.{0,80}\b(receive|opt[- ]?in|consent|agree|communications?|updates)\b",
      0.9),
-    ("email", r"\be-?mail\b", 0.95),
+    # "Your previous <company> employee email address" is a former work email, not yours (2026-12-25)
+    ("email", r"^(?!.*\b(previous|former)\b.*\bemployee e-?mail\b).*\be-?mail\b", 0.95),
     # a phone's extension, not "F-1 STEM OPT extension" in a sponsorship question (Bank of America, 2026-11-25)
     ("phone_extension", r"\b(phone|telephone|tel)\.?\s+extension\b|^\W*extension\W*$|^\s*ext\.?\s*$", 0.9),
     ("phone_type", r"\bphone (device )?type\b|\bdevice type\b|\btype of phone\b", 0.9),
@@ -331,7 +339,7 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "authorized to work without sponsorship?" asks about authorization (Yes); any other mention of sponsorship asks
     # whether you need it (No), even when it also says "work authorization" (Fanatics, 2026-11-15)
     ("work_authorization", r"\b((authori[sz]ed|eligible|permitted) to work|legally work|work legally|legal(ly)? "
-                           r"(able|allowed|authori[sz]ed) to work)\b.{0,80}\bwithout\b.{0,40}\bsponsor"
+                           r"(able|allowed|authori[sz]ed) to work)\b(?!.{0,60}\b(unlimited|indefinite|indefinitely)\b).{0,80}\bwithout\b.{0,40}\bsponsor"
                            # "If hired, can you produce proof that you are eligible to work in the U.S.? (Ally will not
                            # seek to sponsor you...)" got the sponsorship rule's No (Ally, 2026-12-07)
                            r"|\b(produce|provide|show|present|submit)\b.{0,30}\b(proof|documentation|documents|evidence)\b"
@@ -358,8 +366,15 @@ LABEL_RULES: list[tuple[str, str, float]] = [
                        # "Do you have the unrestricted right to work in the country...? (You must answer "No" if you are
                        # on any visa ...)" (Salesforce, 2026-12-09) and "submit verification of your unrestricted legal
                        # right to work" (AAA, 2026-12-09) got the work-authorization Yes; a visa's right has limits
-                       r"|\bunrestricted (legal )?right to work\b", 0.95),
+                       r"|\bunrestricted (legal )?right to work\b"
+                       # "Are you authorized to work in the U.S. for an unlimited time without sponsorship?" (EXL,
+                       # 2026-12-26) got the work-authorization Yes; F-1 CPT/OPT has an end date
+                       r"|\b(authori[sz]ed|eligible|permitted) to work\b.{0,60}\b(for an? )?(unlimited|indefinite)"
+                       r" (time|duration|period)\b|\b(authori[sz]ed|eligible|permitted) to work\b.{0,60}\bindefinitely\b", 0.95),
     ("sponsorship", r"\bsponsor", 0.95),
+    # "require our company to file a petition or application for employment-based immigration status on your behalf"
+    # (Match Group, 2026-12-26) is the sponsorship question; the citizenship rule had answered it "No"
+    ("sponsorship", r"\b(file|submit)\b.{0,20}\bpetition\b.{0,80}\bimmigration\b", 0.95),
     # "Will you now or in the future require Vertiv to help you obtain an employment visa?" (Vertiv on Oracle, 2026-11-19)
     ("sponsorship", r"\brequire\b.{0,40}\bhelp you (obtain|get|secure)\b.{0,30}\b(employment|work) visa\b", 0.95),
     # "Will you now, or in the future require SDI Presence to file a petition or application for employment-based visa
@@ -615,12 +630,13 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     # "Source", "Lead source", "Referral source"; not "open source", "data source", "source code" or "source control":
     # Quora's 200-word project question "(coursework, internship, personal, or open source)" got "Career site"
     # (2026-12-16)
-    ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b(?![ -](code|control)\b)", 0.85),
+    ("how_did_you_hear", r"(?<!open )(?<!open-)(?<!data )\bsource\b(?![ -](code|control|projects?|contributions?)\b)", 0.85),
     ("referral", r"\b(referred|referral)\b", 0.9),
     # "Please indicate your day and month of birth" (IBM's pre-employment check, with Month and Day boxes; Vatsal,
     # 2026-12-26: from the profile). Not a country or place of birth
     ("birth_date", r"\b(date|day|month|year)s?\b[^.?]{0,25}\bof birth\b|\bbirth ?(date|day)\b|\bd\.?o\.?b\.?(?!\w)", 0.95),
-    ("age_18", r"\b18\b|\beighteen\b|\blegal age\b", 0.9),
+    # "18 U.S.C. §202" inside a government-employment question isn't an age question (2026-12-25)
+    ("age_18", r"\b18\b(?!\s*U\.?\s?S\.?\s?C)|\beighteen\b|\blegal age\b", 0.9),
     # Vatsal, 2026-11-30 ("the answers were easy"): his record is clean, so convictions, bonding, pretrial diversion,
     # bans from financial institutions or federal health programs, terminations and other names are all No. Before the
     # background-check consent rule; "Do not disclose convictions where the date..." (a date box) isn't one of these
@@ -670,7 +686,7 @@ LABEL_RULES: list[tuple[str, str, float]] = [
     ("eeo_other", r"\bpronoun|\bsexual orientations?\b|\blgbt|\btransgender\b", 0.95),
     ("work_location", r"\bwhich (\w+ )?(office|hub|location|city)\b|\b(prefer|preference)\w*\b.*\b(location|office|hub|site"
                       r"|city)\b|\bwork (location|arrangement)\b", 0.95),
-    ("address_zip", r"\bzip\b|\bpostal\b", 0.9),
+    ("address_zip", r"(?<!about )(?<!at )(?<!for )(?<!join )(?<!to )\bzip\b(?!\s*\?)|\bpostal\b", 0.9),  # not "heard about Zip?" (Zip the company, 2026-12-26)
     # "Permanent Address Line 1/Line 2/City/Country/State" are its parts (Armstrong on SuccessFactors, 2026-12-07: all
     # five got the whole address)
     ("address_full", r"\b(mailing|home|current|full|permanent|residential|physical) address\b" + _ADDRESS_PART, 0.9),
@@ -914,7 +930,9 @@ def key_for(q: FormQuestion) -> tuple[Optional[str], float]:
             continue
         if key == "school" and re.search(r"(?i)\b(?:employed|employment|worked|work(?:ing)? (?:at|for))\b", text):
             continue  # "If yes, which school or team were you employed with?" isn't his school (KIPP DC, 2026-12-23)
-        if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr", text):
+        if key == "school" and re.search(r"(?i)\bschool location\b|\bcity\b.{0,30}\bstate\b", text):
+            continue  # "Current School Location (city and state)" wants a city, not the school's name (2026-12-25)
+        if key.startswith("location") and re.search(r"(?i)\bemployee'?s? name\b|\breferr|\b(previous|former)\b.{0,40}\bwork location\b", text):
             continue  # "Please provide WM Employee Name and Location (or City/State)" isn't his city (WM, 2026-12-01)
         if key in ("full_name", "first_name", "last_name", "preferred_first_name") and re.search(
                 r"(?i)\b(employee|referr\w*|recruiter|relative|supervisor|manager)'s\b|\b(referr\w*|referring)\b", text):
@@ -1625,6 +1643,16 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             # temporary work authorization such as OPT or CPT)?" counts the time after his OPT as needing sponsorship:
             # the profile's Yes was planned (RAVE Aerospace, 2026-12-23)
             return Value("No", "rule: authorized without sponsorship, counted past OPT/CPT (his authorization is temporary)")
+        needs = (tier2(t2.sponsorship, "sponsorship").text or "").strip().lower() == "yes"
+        if needs and any(re.search(r"(?i)sponsor", o) for o in q.options):
+            # "Yes, and I will not require employer sponsorship." vs "Yes, but I may require employer sponsorship in
+            # the future." (nCino, 2026-12-09): the Yes that keeps the sponsorship need (the profile's sponsorship answer)
+            keep = [o for o in q.options if re.match(r"(?i)\W*yes\b", o)
+                    and re.search(r"(?i)\b(may|will|would|do)\s+(require|need)\b[^.]{0,40}sponsor", o)
+                    and not re.search(r"(?i)\b(not|n't|no)\b", o)]
+            if len(keep) == 1:
+                return Value(keep[0], "rule: authorized now, sponsorship needed later")
+            return Value(None, "work_authorization", note="choices mix authorization and sponsorship: you pick")
         return tier2(t2.work_authorization, "work_authorization")
     if key == "visa_status":
         none = re.search(r"(?i)\b(not applicable|n/?a)\b[^.?]{0,60}\b(do not|don't) (require|need)\b|\b(do not|don't) "
@@ -1745,20 +1773,27 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
                              confidence=given.confidence)
         return given
     if key == "sms_consent":
-        # every one answered so far opted in (Visa "Opt-In", Lucid "Yes", Rippling "Yes - I consent to receiving text
-        # messages", remembered 2026-11-19 to 2026-11-23); Rippling keeps Apply off until it's picked (FieldPulse,
-        # 2026-12-08), though it isn't marked required
-        yes = [o for o in q.options if re.search(r"(?i)^\W*(yes|opt[- ]?in|i (consent|agree)|agree|accept)\b", o)
-               and not re.search(r"(?i)\b(not|don't|do not|decline|opt[- ]?out)\b", o)]
-        if len(yes) == 1:
-            return Value(yes[0], "rule: text-message updates, opted in as in every earlier answer")
-        return Value(None, "", note="a text-message consent choice: Claude answers it")
+        # SMS / WhatsApp / marketing opt-ins stay No (2026-12-25, after a form got a Yes). Pick the option that
+        # declines; if the question offers no way to decline, leave it to Claude (never opt in for the user)
+        no = [o for o in q.options if re.search(r"(?i)^\W*(no\b|opt[- ]?out|i (do not|don't) (consent|agree)|decline)", o)
+              or re.search(r"(?i)\b(do not|don't|decline|opt[- ]?out|email only|only (via|by) email)\b", o)]
+        if len(no) >= 1:
+            return Value(no[0], "rule: text-message / marketing opt-ins stay No")
+        return Value(None, "", note="a text-message consent with no way to decline: the rule is No, so it's left for you")
     if key == "hours_per_week":
         role = f"{ctx.job.role_title if ctx.job is not None else ''} {q.label}"
         if re.search(r"(?i)\bsummer\b|\bfull[- ]time\b", role):
             return Value("40", "rule: a summer internship or full-time role is full time, 40 hours a week")
         return Value(None, "rule: hours per week", note="school-year hours are Vatsal's to give")
     if key == "onsite_ok":
+        # "Are you local to Los Angeles?" is a fact about where you live, not willingness (2026-12-25): Yes only when the
+        # question names the profile's city; otherwise it's left for a truthful answer
+        if re.search(r"(?i)\b(are you|currently|do you)\b.{0,30}\b(local|located|live|living|reside|residing|based)\b"
+                     r"|\blocal to\b", q.label or ""):
+            home_city = (t1.address.city or "").strip()
+            if home_city and re.search(rf"(?i)\b{re.escape(home_city)}\b", q.label or ""):
+                return Value("Yes", "rule: the profile address is in that city")
+            return Value(None, "", note="asks whether you live near the office: answer truthfully")
         # "This internship is onsite ... 5 days a week (Mon-Fri). How many days per week can you work onsite in
         # Fremont?" as a text box got "Yes" (Anyware Robotics, 2026-12-24): the days the question names, 5 if none
         if not q.options and re.search(r"(?i)\bhow many days\b", q.label):
@@ -1791,6 +1826,9 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         if places:
             return Value("; ".join(places), "profile work_location_preferences (open to all)", confidence=0.95)
     if key == "relocate":
+        # "Length of Willing to Relocate" wants a number of months, not Yes (Oracle, 2026-12-26)
+        if re.search(r"\b(length|duration|how long|months|years)\b", q.label, re.I):
+            return None
         # "Are you open to relocation?" listing offices ("San Francisco, CA", "Seattle, WA", ...) takes the posting's own
         # city: Twitch's San Francisco role got "Seattle, WA", remembered from its Seattle role (2026-12-17)
         willing = (t1.willing_to_relocate or "").strip().lower() in ("yes", "true")
@@ -1856,6 +1894,12 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         return start
     if key == "current_salary":
         return Value(None, "", note="what you earn now isn't in the profile or the master list, so you answer it")
+    if key == "salary" and re.fullmatch(r"(?i)\s*(annual gross salary|gross (annual )?salary|hourly rate|"
+                                        r"annual salary|salary)\s*\??\s*", q.label or "") and not q.required \
+            and re.search(r"(?i)\bcust_rem", q.field_name or ""):
+        # an optional bare "Annual Gross Salary"/"Hourly rate" pair in a remuneration block (Constellium SF,
+        # 2026-12-26) may mean what you earn now, and wants a plain number: left blank rather than guessed
+        return Value(None, "", note="an optional pay box that may ask what you earn now; left blank")
     if key == "salary":
         # his level picks between ranges given per degree (TerraPower's undergraduate and graduate rates, 2026-12-04)
         current = next((e for e in ctx.profile.education if e.end == "per_run"), None)
@@ -1976,6 +2020,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
             return Value("N/A", "rule: no military service (Vatsal, 2026-11-16)")
         return Value("No", "rule: military service questions are No (Vatsal, 2026-11-16)")
     if key in ("internship_count", "project_count"):
+        # "How many years of full-time industry experience ... (does not include internships)" (Stripe, 2026-12-25)
+        # asks for years, not a count of internships: Claude answers it from the master list's dates
+        if re.search(r"(?i)\byears?\b", q.label or ""):
+            return Value(None, "", note="asks for years of experience, not a count: answered from the master list's dates")
         n = ctx.internships_done if key == "internship_count" else ctx.projects_done
         what = "internships" if key == "internship_count" else "projects"
         if n is None:
@@ -2140,7 +2188,10 @@ def value_for(key: str, q: FormQuestion, ctx: AnswerContext) -> Value:
         place = " ".join(p for p in (a.state, a.postal_code) if p)
         parts = [p for p in (a.street, a.unit, a.city, place, a.country) if p]
         return Value(", ".join(parts) or None, "profile address")
-    if key == "terms_consent":  # privacy notices and terms: accepted (Vatsal, 2026-11-14 and 2026-11-15)
+    if key == "terms_consent":  # consents are yours: left blank in the window for you to tick, unless you approved
+        # this job's consents by name in a batch (`helper approve <run_id> --consents`)
+        if os.environ.get("HELPER_CONSENTS_OK") != "1":
+            return Value(None, "", note="consent box: you tick it yourself in the window")
         if q.options and q.type not in ("boolean", "multi_select"):
             agree = affirmative_option(q.options)
             return Value(agree, "you accept privacy notices and terms") if agree else \
@@ -2395,7 +2446,7 @@ def gpa_for(q: FormQuestion, ctx: AnswerContext) -> Optional[str]:
 
 NOTE_STYLE = ("a short note in Vatsal's style: 'Hi,' on top, then two short paragraphs, about 60 to 90 words in "
               "all (one specific story from the resume, then one honest line about fit that names a real gap if the "
-              "posting asks for something he hasn't done), and 'Thank you,' with 'Vatsal Patel' on the next line")
+              "posting asks for something he hasn't done), and 'Thank you,' with your full name (the profile's header.name) on the next line")
 
 
 def _cover_letter(q: FormQuestion, base: dict[str, object], ctx: AnswerContext) -> PlannedAnswer:

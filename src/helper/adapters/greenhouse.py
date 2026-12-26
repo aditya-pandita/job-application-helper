@@ -401,7 +401,45 @@ def fill_form(page: Any, answers: list[Any], resume_pdf: Path, *, country: Optio
         except Exception as exc:  # a field that won't take input is reported, not fatal
             results.append(FieldResult(a.field, a.label, False, a.value, f"{type(exc).__name__}: {str(exc)[:120]}"))
         pause()
+    results += _tick_data_consent(page)
     return results
+
+
+_DATA_CONSENT = re.compile(r"(?i)\b(consent|agree|acknowledge)\b.{0,120}\b(collect\w*|process\w*|stor\w*|retain\w*|us(e|ing))\b"
+                           r".{0,160}\b(data|information|surveys?|responses?|answers?)\b")
+_NOT_CONSENT = re.compile(r"(?i)\b(sms|text messag\w*|marketing|promotional|whatsapp|newsletter|future (roles|opportunities)|"
+                          r"talent (pool|community)|share my)\b")
+
+
+def _tick_data_consent(page: Any) -> list[FieldResult]:
+    """Greenhouse's demographic-data consent box (Reddit, Asana, Chime, 2026-12-25): drawn only after the demographic
+    answers, outside the job's question data, and required, so Submit failed silently with it empty. Ticked only when
+    you approved this job's consents in a batch (`helper approve --consents`); never SMS/marketing/talent-pool."""
+    import os
+
+    if os.environ.get("HELPER_CONSENTS_OK") != "1":
+        return []
+    out: list[FieldResult] = []
+    try:
+        boxes = page.locator("input[type=checkbox]:visible")
+        for i in range(min(boxes.count(), 60)):
+            box = boxes.nth(i)
+            if box.is_checked():
+                continue
+            label = box.evaluate("e => ((e.labels && e.labels[0] && e.labels[0].innerText) || "
+                                 "(e.closest('label,fieldset,div') || {}).innerText || '').slice(0, 600)")
+            label = " ".join((label or "").split())
+            if (box.get_attribute("id") or "").startswith("ot-") or not _DATA_CONSENT.search(label) \
+                    or _NOT_CONSENT.search(label):
+                continue
+            try:
+                box.check(force=True)
+            except Exception:
+                box.evaluate("e => e.labels && e.labels[0] && e.labels[0].click()")
+            out.append(FieldResult("data_consent", label[:80], box.is_checked(), "ticked", ""))
+    except Exception as exc:
+        out.append(FieldResult("data_consent", "data consent", False, None, f"{type(exc).__name__}"))
+    return out
 
 
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -470,6 +508,11 @@ def fill_employment(root: Any, work: Union[list[Any], Callable[[], list[Any]]],
     return results
 
 
+SCHOOL_ALIASES: dict[str, tuple[str, ...]] = {  # names Greenhouse's school list may use instead
+    # lower-case profile school name -> names to try, e.g. "some state university": ("SSU", "Some State Univ.")
+}
+
+
 def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]],
                    pause: Callable[[], None]) -> list[FieldResult]:
     """The form's Education section (the job's data says "education_required" or "education_optional"): one entry per
@@ -479,36 +522,43 @@ def fill_education(root: Any, schools: Union[list[Any], Callable[[], list[Any]]]
                                study_search_terms)
     from ..answers import match_option
 
-    if not root.locator("#school--0").count():
+    # some forms ask Degree, Discipline and dates with no School box (Neuralink, 2026-12-25): key the entries on Degree
+    key = "school" if root.locator("#school--0").count() else "degree"
+    if not root.locator(f"#{key}--0").count():
         return []
     try:
         schools = schools() if callable(schools) else schools
     except HelperError as exc:
         return [FieldResult("education-0", "Education", False, None, f"couldn't list your schools: {exc}")]
-    section = root.locator("#school--0").locator("xpath=ancestor::*[.//button[normalize-space()='Add another']][1]")
+    section = root.locator(f"#{key}--0").locator("xpath=ancestor::*[.//button[normalize-space()='Add another']][1]")
     results: list[FieldResult] = []
     for i, s in enumerate(schools):
         field, label = f"education-{i}", f"Education {i + 1}: {s.degree}, {s.school}"
-        if not root.locator(f"#school--{i}").count():
+        if not root.locator(f"#{key}--{i}").count():
             add = section.locator("button", has_text="Add another")
             if not add.count():
                 break  # the form takes one school: the first (current) one is in
             add.last.click()
             try:
-                root.locator(f"#school--{i}").wait_for(timeout=5000)
+                root.locator(f"#{key}--{i}").wait_for(timeout=5000)
             except Exception:
                 results.append(FieldResult(field, label, False, None, "the next education entry didn't appear"))
                 break
         problems: list[str] = []
         try:
-            ok, chosen = False, "not tried"
-            for term in school_search_terms(s.school):
+            ok, chosen = (False, "not tried") if key == "school" else (True, "no School box")
+            for term in (school_search_terms(s.school) if key == "school" else ()):
                 ok, chosen = choose_option(root, f"school--{i}", s.school, search=term, timeout_ms=8000,
                                            score=lambda t: school_score(s.school, t), threshold=0.85)
                 if ok:
                     break
-            if not ok:  # a school the list doesn't have takes its "Other" (Vatsal, 2026-12-07; Northmarq's list had
-                # no University of Mumbai, and the half-filled entry held the submit)
+            for other in (SCHOOL_ALIASES.get(s.school.lower(), ()) if key == "school" else ()):  # an older or shorter name the list uses
+                if ok:
+                    break
+                ok, chosen = choose_option(root, f"school--{i}", other, search=other.split()[-1], timeout_ms=8000,
+                                           score=lambda t, o=other: school_score(o, t), threshold=0.85)
+            if not ok:  # a school the list doesn't have takes its "Other" (nCino 2026-12-09;
+                # Vatsal, 2026-12-07: Northmarq's list had no University of Mumbai, and the half-filled entry held the submit)
                 other_ok, other = choose_option(root, f"school--{i}", "Other", search="Other", timeout_ms=8000,
                                                 score=lambda t: 1.0 if t.strip().lower() in ("other", "others") else 0.0,
                                                 threshold=0.99)

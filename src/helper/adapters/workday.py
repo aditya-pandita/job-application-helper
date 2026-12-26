@@ -85,11 +85,19 @@ def is_workday_host(url: str) -> bool:
 # --------------------------------------------------------------------------- intake
 
 
+_BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+               "Chrome/131.0.0.0 Safari/537.36")
+
+
 def fetch_job(url: str, session: Optional[Any] = None) -> Job:
     ref = parse_ref(url)
     if ref is None:
         raise HelperError(f"{url} isn't a Workday posting link (.../job/<location>/<title>_<id>)")
     session = session or requests.Session()
+    # Workday answers python-requests' default User-Agent with a 429 page; a browser one gets the JSON (2026-12-26)
+    session.headers.setdefault("User-Agent", _BROWSER_UA)
+    if session.headers.get("User-Agent", "").startswith("python-requests"):
+        session.headers["User-Agent"] = _BROWSER_UA
     try:
         r = session.get(ref.api_url, headers={"Accept": "application/json"}, timeout=30)
         # a tenant with an underscore shows a hyphen in its host: sallie-mae.wd5... is tenant "sallie_mae", and the
@@ -832,6 +840,8 @@ def _account_outcome(page: Any, ctx: FlowContext, seconds: float = 25) -> tuple[
         body = page.locator("body").inner_text(timeout=2000)
         if re.search(r"(?i)verif\w* (your )?(email|account)|we (have )?sent .{0,40}email", body):
             return "verify", ""
+        # keep what the page said, for diagnosing an unclear account step (2026-12-26); no login values are on it
+        (Path.home() / ".helper" / "last_account_page.txt").write_text(body[:4000], encoding="utf-8")
     except Exception:
         pass
     return "unknown", ""
@@ -934,6 +944,103 @@ def _verify_from_email(page: Any, ctx: FlowContext, creds: Credentials) -> bool:
     return False
 
 
+def _click_first(page: Any, selectors: tuple[str, ...]) -> bool:
+    for sel in selectors:
+        loc = page.locator(sel)
+        try:
+            if loc.count():
+                loc.first.click(force=True)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _reset_password(page: Any, ctx: FlowContext, creds: Credentials) -> bool:
+    """2026-12-25: older Workday accounts (made before the current .env password) reject the .env
+    password. Only with HELPER_RESET_PASSWORD=1: "Forgot your password?", the reset link read from Gmail, the .env
+    password set as the new one (typed by helper on Workday's own site, never shown), then sign in here."""
+    import os
+
+    host = (urlparse(page.url).hostname or "").lower()
+    if os.environ.get("HELPER_RESET_PASSWORD") != "1" or ctx.from_email is None or not host:
+        return False
+    _show(page, "sign_in")
+    if not _click_first(page, ("[data-automation-id=forgotPasswordLink]:visible",
+                               "button:has-text('Forgot your password'):visible",
+                               "a:has-text('Forgot your password'):visible",
+                               "button:has-text('Forgot Password'):visible", "a:has-text('Forgot Password'):visible")):
+        ctx.say("Password reset: couldn't find Workday's 'Forgot your password?' link.")
+        return False
+    page.wait_for_timeout(2000)
+    since = time.time() - 30
+    try:
+        _type_secret(page, "[data-automation-id=email]:visible", creds.email)
+    except Exception:
+        ctx.say("Password reset: the email box didn't appear.")
+        return False
+    if not _click_first(page, ("[data-automation-id=resetPasswordSubmitButton]", "[data-automation-id=click_filter]:visible",
+                               "button:has-text('Submit'):visible", "button:has-text('Reset'):visible",
+                               "button:has-text('Send'):visible")):
+        page.keyboard.press("Enter")
+    page.wait_for_timeout(3000)
+    ctx.say("Password reset requested; helper is reading Workday's reset email from Gmail (up to 4 minutes).")
+    link = ctx.from_email("workday_reset", since, host)
+    if not link:
+        ctx.say("Password reset: no reset email with a link to this Workday site came.")
+        return False
+    tab = page.context.new_page()
+    ok = False
+    try:
+        tab.goto(link, wait_until="domcontentloaded")
+        tab.wait_for_timeout(5000)
+        password = creds.password
+        need = _min_password_length(tab)
+        if need and len(password) < need and creds.long_password and len(creds.long_password) >= need:
+            password = creds.long_password
+        fields = tab.locator("input[type=password]:visible")
+        n = fields.count()
+        if n >= 2:
+            if not is_workday_host(tab.url):
+                raise RuntimeError("not a Workday page")
+            for i in range(n):
+                fields.nth(i).fill(password)
+            if not _click_first(tab, ("[data-automation-id=click_filter]:visible",
+                                      "[data-automation-id=resetPasswordSubmitButton]",
+                                      "button:has-text('Submit'):visible", "button:has-text('Reset'):visible",
+                                      "button:has-text('Save'):visible", "button:has-text('Change'):visible")):
+                tab.keyboard.press("Enter")
+            tab.wait_for_timeout(6000)
+            try:
+                tab.screenshot(path=str(Path.home() / ".helper" / "last_reset.png"))
+            except Exception:
+                pass
+            ok = True
+        else:
+            ctx.say("Password reset: the reset page didn't show new-password boxes.")
+    except Exception as exc:
+        ctx.say(f"Password reset: {type(exc).__name__}")
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+    if not ok:
+        return False
+    page.bring_to_front()
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_timeout(4000)
+    _show(page, "sign_in")
+    if account_screen(page) == "sign_in":
+        _sign_in(page, creds)
+    if not account_screen(page) or _account_outcome(page, ctx)[0] == "done":
+        ctx.on_account("signed in")
+        ctx.say("helper reset the Workday password to the one in .env and signed in.")
+        return True
+    ctx.say("helper set the new password, but signing in afterwards didn't work.")
+    return False
+
+
 def _sign_in(page: Any, creds: Credentials) -> None:
     password = creds.long_password if creds.uses_long and creds.long_password else creds.password
     _type_secret(page, "[data-automation-id=email]:visible", creds.email)
@@ -967,6 +1074,9 @@ def handle_account(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
         if (action, outcome) in (("create", "exists"), ("sign_in", "bad_login")):
             continue
         break
+    if outcome in ("bad_login", "exists", "locked") and _reset_password(page, ctx, creds):
+        out.account = "password reset and signed in"
+        return True
     if outcome == "verify" and _verify_from_email(page, ctx, creds):
         out.account = "verified and signed in"
         return True

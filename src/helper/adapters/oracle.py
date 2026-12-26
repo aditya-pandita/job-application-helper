@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import os
 import re
 import time
 from collections import Counter
@@ -136,37 +137,6 @@ def fuller_employer(company: str, text: str) -> str:
     return f"{word} {name}" if n >= 2 and n * 2 >= mentions else company
 
 
-_SITE_WORDS_RE = re.compile(r"(?i)\s*[-|:]?\s*\b(?:careers?|jobs?)(?:\s+(?:site|page|portal))?\s*$")
-
-
-# "Search Jobs - INL Interns" is Idaho National Laboratory's intern site (2026-12-22: the run, the list and the
-# tracker read "Search Jobs - INL Interns")
-_SITE_LEAD_RE = re.compile(r"(?i)^\s*(?:search jobs|job search|careers?|jobs?)\s*[-|:–]\s*")
-_SITE_AUDIENCE_RE = re.compile(r"(?i)\s+(?:interns?|internships?|students?|early careers?)\s*$")
-
-
-def _without_site_words(name: str) -> str:
-    """An Oracle site named for the employer's careers site isn't the employer's name: "Akamai Career Site" is Akamai
-    (2026-12-15: the tracker, the list and Notion read "Akamai Career Site"). A name that is only those words stays."""
-    bare = _SITE_WORDS_RE.sub("", _SITE_AUDIENCE_RE.sub("", _SITE_LEAD_RE.sub("", name or ""))).strip()
-    return bare or name
-
-
-def spelled_out(name: str, text: str) -> str:
-    """A short acronym is the posting's own spelled-out name when it introduces it: "Idaho National Laboratory (INL)"
-    makes "INL" Idaho National Laboratory, so the cover letter and the tracker name the employer."""
-    if not re.fullmatch(r"[A-Z]{2,5}", name or ""):
-        return name
-    for m in re.finditer(rf"\b((?:[A-Z][\w&'-]*\s+(?:(?:of|for|and|the|&)\s+)?){{1,6}})\(\s*{re.escape(name)}\s*\)",
-                         text or ""):
-        words = m.group(1).split()
-        while words and "".join(w[0] for w in words if w[0].isupper()) != name and len(words) > 1:
-            words = words[1:]  # "Join Idaho National Laboratory (INL)": the name is its last words
-        if words and "".join(w[0] for w in words if w[0].isupper()) == name:
-            return " ".join(words)
-    return name
-
-
 def fetch_job(url: str, session: Optional[Any] = None) -> Job:
     """The posting: its company from the page, and its title, location and text from Oracle's job API when that
     answers (the page's own text otherwise). The window opens its apply page."""
@@ -180,11 +150,7 @@ def fetch_job(url: str, session: Optional[Any] = None) -> Job:
         job.location = details.location or job.location
         job.description_text, job.description_html = details.text, details.html
     # "JPMC Candidate Experience page": the site's name with the employer in front (2026-11-23)
-    site = generic.site_employer(job.company) or job.company
-    bare = _without_site_words(site)
-    job.company = fuller_employer(bare, job.description_text)
-    if bare != site:  # a site's label ("Search Jobs - INL Interns"), not the employer's own name
-        job.company = spelled_out(job.company, job.description_text)
+    job.company = fuller_employer(generic.site_employer(job.company) or job.company, job.description_text)
     job.ats, job.job_id, job.apply_url = "oracle", job.job_id or ref.job_id, ref.apply_url
     # the boxes a posting page shows are Oracle's email step (Email Address, the honeypot, the privacy box; Honeywell,
     # 2026-11-20), not the application's questions, which come page by page during the fill
@@ -210,7 +176,7 @@ _BUTTONS_JS = r"""() => {
   const visible = el => !!(el.offsetParent || el.getClientRects().length);
   document.querySelectorAll('[data-helper-button]').forEach(e => e.removeAttribute('data-helper-button'));
   return [...document.querySelectorAll('button, input[type=submit], input[type=button], a[role=button], [role=button]')]
-    .filter(e => visible(e) && !e.closest('.session-expire-dialog')).map((e, i) => {
+    .filter(e => visible(e) && !e.closest('.session-expire-dialog') && !e.closest('[class*="oda-chat"], [id^="oda-chat"]')).map((e, i) => {  // not the Oracle Assistant chat (2026-12-25)
       e.setAttribute('data-helper-button', String(i));
       const text = (e.innerText || e.value || '').trim() || e.getAttribute('aria-label') || e.title || '';
       return {i, text: text.replace(/\s+/g, ' ').slice(0, 80)};
@@ -248,8 +214,53 @@ def _click(page: Any, button: dict[str, Any]) -> bool:
         page.wait_for_timeout(500)
     else:
         return False
-    target.click(timeout=15000)
+    _close_guidance(page)
+    try:
+        target.click(timeout=15000)
+    except Exception:
+        if not _close_guidance(page):  # a guidance dialog that opened after the first look (2026-12-25)
+            raise
+        target.click(timeout=15000)
     return True
+
+
+_GUIDANCE = "dialog#ce-application-guidance[open]"
+_GUIDANCE_OK_RE = re.compile(r"(?i)^\s*(ok|okay|got it|close|dismiss|continue|i understand|understood|x|\u00d7)\s*$")
+_AGREEMENT = ".app-dialog:has(.standard-apply-flow-agreement__dialog__main), oj-dialog:has(.standard-apply-flow-agreement__dialog__main)"
+_AGREEMENT_OK_RE = re.compile(r"(?i)^\s*(i agree|agree|accept|i accept|ok|okay|close|done|continue|x|\u00d7)\s*$")
+
+
+def _close_guidance(page: Any) -> bool:
+    """Oracle's "application guidance" dialog covers the page and takes every click (Oracle OCI, 2026-12-25). Its
+    text is saved for tuning, then its OK/close button (or Escape) closes it. True when one was closed."""
+    try:
+        box = page.main_frame.locator(_GUIDANCE)
+        ok_re = _GUIDANCE_OK_RE
+        if not box.count():
+            # the terms statement's own dialog, opened by ticking "I agree with the terms and conditions"; it covers
+            # the page and takes the Next click (LCS, 2026-12-26). Only runs whose consents the user approved get here.
+            box = page.main_frame.locator(_AGREEMENT)
+            if not any(box.nth(i).is_visible() for i in range(box.count())):
+                return False
+            ok_re = _AGREEMENT_OK_RE
+        _dump(page, "guidance")
+        buttons = box.first.locator("button").all()
+        if ok_re is _AGREEMENT_OK_RE:  # Agree before the dialog's Close, which would leave the box unticked
+            buttons.sort(key=lambda b: 0 if re.search(r"(?i)\bagree|accept", b.inner_text() or "") else 1)
+        for b in buttons:
+            if not b.is_visible():
+                continue
+            words = (b.inner_text() or b.get_attribute("aria-label") or b.get_attribute("title") or "").strip()
+            if ok_re.match(words) or re.search(r"(?i)close|dismiss", b.get_attribute("aria-label") or ""):
+                b.click(timeout=5000)
+                page.wait_for_timeout(800)
+                if not box.count():
+                    return True
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(800)
+        return not any(box.nth(i).is_visible() for i in range(box.count()))
+    except Exception:
+        return False
 
 
 def _visible(page: Any, selector: str) -> list[Any]:
@@ -382,50 +393,12 @@ def _wait_at_submit(page: Any, ctx: FlowContext) -> str:
             pass
         here = urlparse(page.url).path
         if here != path and (saving or _PROFILE_PATH_RE.search(here)):
-            # Oracle can ask for an emailed "Confirm Your Identity" code after SUBMIT, and the application stays a
-            # draft until the code is in: helper logged Oceaneering's C++ Robotics application as sent from that page,
-            # closed the window, and Oceaneering wrote that the draft was still pending (2026-12-25)
-            if not _PROFILE_PATH_RE.search(here) and _code_page_soon(page):
-                return "changed"
             _SUBMITTED.add(id(page))
             return "confirmed"
         if here != path or (not saving and _button(page, _SUBMIT_RE) is None) or ctx.go_on():
             return "changed"  # another page: an emailed code, an error page, Oracle's job search after a session end
         page.wait_for_timeout(int(ctx.poll_seconds * 1000))
     return "timeout"
-
-
-def _await_email_step(page: Any, seconds: float = 15) -> None:
-    """Oracle's email step (.../apply/email) draws its email box late, after other boxes: Oceaneering's chat
-    assistant's "Ask Me Something" box came first, helper read the step as a form page, and left the terms box to
-    Vatsal (2026-12-25). On that address, wait for the email box or the code boxes."""
-    if not urlparse(page.url).path.rstrip("/").endswith("/apply/email"):
-        return
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            if _visible(page, "input[name=primary-email]") or common.asks_for_emailed_code(page) \
-                    or not urlparse(page.url).path.rstrip("/").endswith("/apply/email"):
-                return
-        except Exception:
-            return
-        page.wait_for_timeout(500)
-
-
-def _code_page_soon(page: Any, seconds: float = 6) -> bool:
-    """Whether the page after SUBMIT turns out to be Oracle's emailed-code page (it draws its code boxes late)."""
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            if _stage(page) == "code":
-                return True
-            if is_confirmation(page) or _PROFILE_PATH_RE.search(urlparse(page.url).path):
-                return False
-        except Exception:
-            return False
-        if time.monotonic() >= deadline:
-            return False
-        page.wait_for_timeout(500)
 
 
 def _moved(page: Any, before: str, seconds: float = 12) -> str:
@@ -446,11 +419,9 @@ _VERIFY_RE = re.compile(r"(?i)^\s*verify\s*$")
 def _emailed_code(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """Oracle's "Confirm your identity" code, read from Gmail and typed in (Vatsal, 2026-11-27). Once per run: a second
     code page (a wrong or expired code) is his. True when Oracle took the code and moved on."""
-    # one code to sign in and one after SUBMIT (Oceaneering asks for both, 2026-12-25)
-    slot = "emailed code after submit" if id(page) in _AT_SUBMIT else "emailed code"
-    if ctx.from_email is None or slot in out.done:
+    if ctx.from_email is None or "emailed code" in out.done:
         return False
-    out.done.add(slot)
+    out.done.add("emailed code")
     ctx.say("Oracle emailed a one-time code; helper is reading it from Gmail (up to 4 minutes).")
     code = ctx.from_email("oracle", time.time() - 180, urlparse(page.url).hostname or "")
     if not code:
@@ -484,38 +455,6 @@ def _dump(page: Any, n: int | str) -> None:
         return
     try:
         (DEBUG_DIR / f"oracle_page_{n}.html").write_text(page.content(), encoding="utf-8")
-    except Exception:
-        pass
-
-
-_ADDRESS_PARTS = ("address_line2", "address_city", "address_state", "address_zip", "address_county")
-
-
-def _street_last(answers: list[Any]) -> list[Any]:
-    """Address Line 1 after City, State, ZIP and County: Oracle's address search fills those from the suggestion
-    picked, and filling them afterwards emptied the street again (every CORSAIR window, 2026-12-19)."""
-    if not any(getattr(a, "key", None) in _ADDRESS_PARTS for a in answers):
-        return answers
-    street = [a for a in answers if getattr(a, "key", None) == "address_street"]
-    rest = [a for a in answers if getattr(a, "key", None) != "address_street"]
-    if not street:
-        return answers
-    last = max(i for i, a in enumerate(rest) if getattr(a, "key", None) in _ADDRESS_PARTS)
-    return rest[:last + 1] + street + rest[last + 1:]
-
-
-def _save_gaps(page: Any, gaps: list[str], out: FlowResult) -> None:
-    """Required fields still empty at SUBMIT: the page and why each fill failed go to the run folder (never to the
-    output, as an address search's reason names his street). Every CORSAIR window stopped on Address Line 1 with
-    nothing to say why (2026-12-19)."""
-    if DEBUG_DIR is None:
-        return
-    _dump(page, "gaps")
-    why = [{"label": r.label, "field": r.field, "ok": r.ok, "value": r.value if not r.ok or r.label in gaps else None,
-            "detail": r.detail} for r in out.results if not r.ok or r.label in gaps]
-    try:
-        (DEBUG_DIR / "oracle_gaps.json").write_text(json.dumps({"gaps": gaps, "failed": why}, indent=1),
-                                                    encoding="utf-8")
     except Exception:
         pass
 
@@ -555,9 +494,6 @@ def run_flow(page: Any, ctx: FlowContext) -> FlowResult:
 def _one_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str], n: int) -> bool:
     """Handle the page in front of helper. True when the flow is over (confirmed, or left to Vatsal for good)."""
     _settle(page)
-    # Akamai's Oracle site lays a "Your Cookie Choices" dialog over the page, and the click on Next timed out under it
-    # (2026-12-15): decline the optional cookies, as on company sites
-    generic.decline_cookies(page)
     _landed_after_submit(page)
     if is_confirmation(page):
         out.reached_review = True
@@ -565,9 +501,10 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str], 
     if captcha_visible(page):
         return _hand_over(page, ctx, "Oracle is showing a CAPTCHA check. Solve it in the window; helper never does "
                                      "(rule 6), and carries on when the page moves.") == "timeout"
-    _await_email_step(page)
     stage = _stage(page)
     _dump(page, n)
+    if ctx.submit and _confirm_pending(page, ctx):
+        return False
     if stage == "posting":
         button = _button(page, _APPLY_RE)
         if button is None or not _click(page, button):
@@ -591,6 +528,29 @@ def _one_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str], 
     return not _form_page(page, ctx, out, refilled)
 
 
+_PENDING_RE = re.compile(r"(?is)you already applied for this job.{0,200}do you want to confirm your job application")
+_CONFIRM_RE = re.compile(r"(?i)^\s*confirm\s*$")
+
+
+def _confirm_pending(page: Any, ctx: FlowContext) -> bool:
+    """A SUBMIT that Oracle held for the emailed code leaves the application waiting: "You already applied for this
+    job ... Do you want to confirm your job application? Remove / Confirm" (eClerx, 2026-12-26). Only in a run the user
+    approved for submit, click Confirm once."""
+    try:
+        text = page.main_frame.locator("body").inner_text(timeout=2000)[:4000]
+    except Exception:
+        return False
+    if not _PENDING_RE.search(text):
+        return False
+    button = _button(page, _CONFIRM_RE)
+    if button is None or not _click(page, button):
+        return False
+    ctx.say("Oracle held the earlier SUBMIT for its emailed code; helper clicked Confirm on the waiting application.")
+    _AT_SUBMIT.add(id(page))
+    page.wait_for_timeout(4000)
+    return True
+
+
 def _email_step(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     """Type the application email (never into the honeypot box), tick the terms if asked, and go on."""
     before = signature(page)
@@ -601,8 +561,11 @@ def _email_step(page: Any, ctx: FlowContext, out: FlowResult) -> bool:
     if not email or not box:
         return _hand_over(page, ctx, "type your email in the window and click Next.") != "timeout"
     box[0].fill(email)
-    for tick in _consent_boxes(page):  # "I agree with the terms" (Vatsal accepts them)
-        _accept(tick)
+    # the user ticks terms boxes himself (2026-12-08), unless he approved this run's consents in a batch
+    # (`helper approve --consents`; he asked for Oracle's email-step terms box to be ticked, 2026-12-25)
+    if os.environ.get("HELPER_CONSENTS_OK") == "1":
+        for consent in _consent_boxes(page):
+            _accept(consent)
     button = _button(page, _NEXT_RE)
     if button is None or not _click(page, button):
         return _hand_over(page, ctx, "Oracle's Next button stays disabled (a box to tick first?). Go on in the "
@@ -643,66 +606,36 @@ def _accept(box: Any) -> bool:
     return common.tick(box)
 
 
-_STREET_STATE_JS = r"""key => {
-  const row = document.querySelector('[data-helper-key="' + key + '"]');
-  const box = row && (row.matches('input') ? row : row.querySelector('input'));
-  return box ? {empty: !(box.value || '').trim(), invalid: box.getAttribute('aria-invalid') === 'true'} : null;
-}"""
-
-
-def _street_again(page: Any, ctx: FlowContext, out: FlowResult, answers: list[Any]) -> None:
-    """Address Line 1 checked once everything else on the page is filled: picking City, ZIP or County again (helper's
-    last pass over empty place boxes) empties it, and MAPEI's SUBMIT was refused four times with "The Address Line 1
-    field is required." though helper had picked a suggestion (2026-12-26). An empty or invalid street box gets its
-    suggestion picked once more, last."""
-    for a in answers:
-        if getattr(a, "key", None) != "address_street" or not a.value:
-            continue
+def _sign_name(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
+    """The e-signature's Full Name box shows on every page; helper typed it on the first, and Oracle draws it again
+    empty on the SUBMIT page. Keys typed there don't land (OCI, 2026-12-25: focus on the box, value stays empty), so
+    the value is set the way Knockout reads it when typing leaves it empty."""
+    name = f"{ctx.applicant.get('first', '')} {ctx.applicant.get('last', '')}".strip()
+    results: list[common.FieldResult] = []
+    if not name:
+        return results
+    _close_guidance(page)  # an open guidance dialog makes the rest of the page inert
+    loc = page.main_frame.locator("input[name=fullName]")
+    for i in range(loc.count()):
+        box = loc.nth(i)
         try:
-            state = page.main_frame.evaluate(_STREET_STATE_JS, a.field)
-        except Exception:
-            state = None
-        if not state or not (state["empty"] or state["invalid"]):
-            continue
-        (result,) = generic.fill_form(page.main_frame, [a], ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
-        out.results = [r for r in out.results if r.field != a.field] + [result]
-        detail = "" if result.ok else f" ({re.sub(r'[0-9]', '#', result.detail or '')[:200]})"  # no address printed
-        ctx.say(f"Address Line 1 was {'empty' if state['empty'] else 'refused'} after the other boxes; helper picked "
-                f"its suggestion again: {'Oracle took it' if result.ok else 'not taken'}{detail}.")
-
-
-_LIMIT_JS = r"""key => {
-  const box = document.querySelector('[data-helper-key="' + key + '"]');
-  const row = box && (box.closest('.input-row') || box.parentElement);
-  const m = row && (row.innerText || '').match(/\bmaximum of (\d{1,5}) characters\b/i);
-  return m ? parseInt(m[1], 10) : null;
-}"""
-
-
-def _redraft_too_long(page: Any, ctx: FlowContext, out: FlowResult, answers: list[Any], before: str) -> None:
-    """Oracle names a written answer's limit only once the box is filled: "Enter a maximum of 200 characters." under
-    MAPEI's career question, whose 552-character draft held SUBMIT (2026-12-25). Such an answer goes back to Claude
-    with the limit, once, and is filled again."""
-    over = []
-    for a in answers:
-        if a.type not in ("textarea", "text") or not a.value or getattr(a, "max_length", None):
-            continue
-        try:
-            limit = page.main_frame.evaluate(_LIMIT_JS, a.field)
-        except Exception:
-            limit = None
-        if limit and len(a.value) > limit:
-            a.max_length, a.kind, a.value, a.status = limit, "unknown", None, "ready"
-            a.note = f"Oracle takes at most {limit} characters here"
-            over.append(a)
-    if not over:
-        return
-    ctx.say(f"Oracle limits {len(over)} written answer(s) to fewer characters; asking Claude for shorter ones.")
-    ctx.ask_claude(over, lambda: _page_moved(page, before, ctx))
-    ready = [a for a in over if a.value]
-    if ready:
-        out.results += generic.fill_form(page.main_frame, ready, ctx.resume_pdf, country=None, city=None,
-                                         pause=ctx.pause)
+            if not box.is_visible() or (box.input_value() or "").strip():
+                continue
+            box.click()
+            box.press_sequentially(name, delay=40)
+            if not (box.input_value() or "").strip():
+                box.evaluate("(i, v) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"
+                             " 'value').set; set.call(i, v);"
+                             " for (const t of ['input', 'keyup', 'change']) i.dispatchEvent(new Event(t, {bubbles: true})); }",
+                             name)
+            box.press("Tab")
+            page.wait_for_timeout(500)
+            ok = (box.input_value() or "").strip() == name
+            results.append(common.FieldResult("oracle:fullName", "Full Name", ok, name if ok else None,
+                                              "" if ok else "the box stayed empty"))
+        except Exception as exc:
+            results.append(common.FieldResult("oracle:fullName", "Full Name", False, None, type(exc).__name__))
+    return results
 
 
 def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str]) -> bool:
@@ -714,41 +647,29 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
     answers = ctx.plan(questions) if questions else []
     if answers:
         ctx.ask_claude(answers, lambda: _page_moved(page, before, ctx))
-        results = generic.fill_form(root, _street_last(answers), ctx.resume_pdf, country=None, city=None,
-                                    pause=ctx.pause)
-        streets = {a.field for a in answers if getattr(a, "key", None) == "address_street"}
-        if any(r.field in streets and not r.ok for r in results):
-            # the page as helper left it when Oracle took none of its address suggestions (MAPEI and First Solar
-            # refused SUBMIT with "1 issue" over Address Line 1, 2026-12-25)
-            _dump(page, "address")
-            ctx.say("Oracle didn't take an address suggestion for Address Line 1, so helper won't click SUBMIT; the "
-                    "page is saved as oracle_page_address.html.")
-        out.results += results
+        out.results += generic.fill_form(root, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
         out.answers += answers
     out.results += _upload_documents(page, ctx, answers)
     out.results += _fill_links(page, ctx)
     out.results += _fill_history(page, ctx)
     answers += _fill_new_fields(page, ctx, out, {q.field_name for q in found}, before)
-    _redraft_too_long(page, ctx, out, answers, before)
-    _street_again(page, ctx, out, answers)
+    out.results += _fill_address_search(page, ctx, answers)
     missing = [a for a in answers if a.required and (a.kind == "unknown" or a.value is None) and a.type != "file"]
     submit, nxt = _pagination(page)
     if submit is not None and nxt is None:
         out.reached_review = True
+        out.results += _sign_name(page, ctx)
         note = (" Answer these first: " + "; ".join(a.label for a in missing[:6]) + ".") if missing else ""
         # Oracle names what it refuses only after SUBMIT: helper looks for required fields still empty first (Honeywell,
         # Ralliant and Fortinet, 2026-11-20: "ready" while City, County, ZIP or a required question were empty)
         gaps = [g for g in _required_gaps(page) if g not in {a.label for a in missing}]
-        again = [a for a in answers if a.label in gaps and a.value and a.type != "file"]
-        if again:  # a box filled, then emptied by a later one (CORSAIR's Address Line 1, 2026-12-19): once more
-            out.results += generic.fill_form(root, again, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
-            gaps = [g for g in _required_gaps(page) if g not in {a.label for a in missing}]
         if gaps:
             note += " These required fields look empty: " + "; ".join(gaps[:8]) + "."
-            _save_gaps(page, gaps, out)
-        # the website links are optional: one that didn't take never holds the submit (2026-12-25)
+        stray = _stray_schools(page, ctx)
+        if stray:
+            note += " Remove these education entries that aren't his schools: " + "; ".join(stray[:4]) + "."
         failed = [r.label + (f" ({r.detail})" if r.detail else "") for r in out.results
-                  if not r.ok and r.field.startswith("oracle:") and not r.field.startswith("oracle:link-")]
+                  if not r.ok and r.field.startswith("oracle:")]
         if failed:
             note += " helper couldn't finish: " + "; ".join(dict.fromkeys(failed[:6])) + "."
         _AT_SUBMIT.add(id(page))
@@ -767,10 +688,6 @@ def _form_page(page: Any, ctx: FlowContext, out: FlowResult, refilled: set[str])
         result = _wait_at_submit(page, ctx)
         if result == "changed":
             out.reached_review = False
-            issues = _issues(page)
-            if issues:  # what Oracle refused, by its own words, and the page as it showed them
-                _dump(page, "refused")
-                ctx.say("Oracle listed these issues: " + "; ".join(issues[:8]) + " (page saved as oracle_page_refused.html).")
         return result == "changed"
     if missing:
         return _hand_over(page, ctx, "these required questions need your answer in the window: "
@@ -813,7 +730,14 @@ def _page_questions(root: Any) -> list[Any]:
              if not _HONEYPOT_RE.search(f"{q.label} {q.field_name}") and not _IMPORT_RE.search(q.label)
              and not _locked(root, q.field_name)]
     kinds = _entry_kinds(root)
-    return [q for q in found if kinds.get(q.field_name) != "form"]
+    try:  # the Oracle Assistant chat's own file box isn't the application's (its "Upload Failed", 2026-12-25)
+        chat = set(root.evaluate("() => [...document.querySelectorAll('[data-helper-key]')].filter(e =>"
+                                 " e.closest('[class*=\"oda-chat\"], [id^=\"oda-chat\"]')"
+                                 " || e.querySelector('[class*=\"oda-chat\"], [id^=\"oda-chat\"]'))"
+                                 ".map(e => e.getAttribute('data-helper-key'))"))
+    except Exception:
+        chat = set()
+    return [q for q in found if kinds.get(q.field_name) != "form" and q.field_name not in chat]
 
 
 # Each field's place: in an open entry form ("form"), or in a block titled Experience or Education that shows one entry
@@ -853,7 +777,7 @@ def _fill_inline_entries(root: Any, ctx: FlowContext, out: FlowResult, questions
     for q in inline:
         kind = kinds[q.field_name]
         entries = _entries(ctx, kind)
-        if not entries or generic._shown_value(root.locator(f"[data-helper-key={json.dumps(q.field_name, ensure_ascii=False)}]")):
+        if not entries or generic._shown_value(root.locator(f"[data-helper-key={json.dumps(q.field_name)}]")):
             continue
         value = _entry_value(q.label, q.options, kind, entries[0])
         if value is not None:
@@ -892,6 +816,93 @@ def _fill_new_fields(page: Any, ctx: FlowContext, out: FlowResult, seen: set[str
         out.answers += answers
         added += answers
     return added
+
+
+_ADDR_SEARCH = "input[name=addressLine1][role=combobox][aria-autocomplete=list]"
+
+
+def _fill_address_search(page: Any, ctx: FlowContext, answers: list[Any]) -> list[common.FieldResult]:
+    """Some Oracle sites make Address Line 1 an Oracle Maps search box (Goldman Sachs, 2026-12-26): typed text that
+    isn't picked from the suggestions is dropped, and SUBMIT is refused with "1 issue that needs to be fixed". The
+    street is typed slowly, the suggestion naming his city or ZIP is picked, and the ZIP/City/State boxes are filled
+    again if picking the suggestion left them empty. Sites with a plain Address Line 1 box are left alone."""
+    root = page.main_frame
+    try:
+        loc = root.locator(_ADDR_SEARCH)
+        if not loc.count() or not loc.first.is_visible():
+            return []
+    except Exception:
+        return []
+    by_field = {a.field.split(":", 1)[-1]: a for a in answers if getattr(a, "field", "")}
+    street_ans = by_field.get("addressLine1")
+    street = str(street_ans.value).strip() if street_ans is not None and street_ans.value else ""
+    if not street:
+        return []
+    hints = [h.lower() for h in re.split(r"[,\s]+", " ".join(
+        str(by_field[k].value) for k in ("postalCode", "city") if k in by_field and by_field[k].value)) if len(h) > 2]
+    box = loc.first
+    try:
+        if (box.input_value() or "").strip() and box.get_attribute("aria-invalid") != "true":
+            return []
+        box.click()
+        box.fill("")
+        box.press_sequentially(street, delay=110)
+        listbox = box.get_attribute("aria-controls") or ""
+        opts = root.locator(f"[id='{listbox}'] [role=option]") if listbox else root.locator("[role=option]")
+        for _ in range(20):
+            if opts.count():
+                break
+            page.wait_for_timeout(500)
+        texts = [(opts.nth(i).inner_text() or "").strip() for i in range(opts.count())]
+        number = street.split()[0].lower()
+        pick = next((i for i, t in enumerate(texts) if number in t.lower() and any(h in t.lower() for h in hints)),
+                    next((i for i, t in enumerate(texts) if number in t.lower()), None))
+        if pick is None and not texts:
+            # no suggestions at all (Manitowoc, 2026-12-26): the box takes plain text there, so the street stays as
+            # typed; ZIP/City/State/County are filled below
+            box.press("Escape")
+            page.wait_for_timeout(500)
+            if not (box.input_value() or "").strip():
+                box.fill(street)
+                box.press("Tab")
+                page.wait_for_timeout(500)
+            ok = (box.input_value() or "").strip().lower() == street.lower()
+            results = [common.FieldResult("oracle:addressLine1", "Address Line 1", ok, street if ok else None,
+                                          "typed (no suggestions shown)" if ok else "no suggestions and typed text didn't stay")]
+        elif pick is None:
+            return [common.FieldResult("oracle:addressLine1", "Address Line 1", False, None,
+                                       f"no matching address suggestion ({len(texts)} shown)")]
+        else:
+            opts.nth(pick).click()
+            page.wait_for_timeout(2000)
+            ok = bool((box.input_value() or "").strip()) and box.get_attribute("aria-invalid") != "true"
+            results = [common.FieldResult("oracle:addressLine1", "Address Line 1", ok, texts[pick] if ok else None,
+                                          "" if ok else "the picked suggestion didn't stay")]
+    except Exception as exc:
+        return [common.FieldResult("oracle:addressLine1", "Address Line 1", False, None,
+                                   f"{type(exc).__name__}: {str(exc).splitlines()[0][:100]}")]
+    # picking a suggestion fills ZIP, City, State and County a moment later (Goldman, 2026-12-26: still empty after
+    # 2 s, filled by SUBMIT); any still empty after that are filled again
+    try:
+        zip_box = root.locator("input[name=postalCode]")
+        for _ in range(10):
+            if not zip_box.count() or (zip_box.first.input_value() or "").strip():
+                break
+            page.wait_for_timeout(500)
+    except Exception:
+        pass
+    redo = []
+    for key in ("postalCode", "city", "region2", "region1"):
+        a = by_field.get(key)
+        try:
+            el = root.locator(f"input[name={key}]")
+            if a is not None and a.value and el.count() and el.first.is_visible() and not (el.first.input_value() or "").strip():
+                redo.append(a)
+        except Exception:
+            continue
+    if redo:
+        results += generic.fill_form(root, redo, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+    return results
 
 
 # "Import your profile from resume" makes Oracle parse the resume into the form, over what helper typed (Vertiv,
@@ -961,18 +972,21 @@ def _fill_links(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
         box = root.locator(f"input[name='siteLink-{n}']")
         if not box.count():
             add = _button(page, _LINK_ADD_RE)
-            if add is None or not _click(page, add):
+            try:  # Oracle hides "Add Another Link" at its limit; the click then times out (TriNet, 2026-12-26)
+                if add is None or not _click(page, add):
+                    break
+            except Exception:
                 break
             page.wait_for_timeout(800)
             box = root.locator(f"input[name='siteLink-{n}']")
             if not box.count():
                 break
         try:
-            if not box.first.is_visible():  # a link box out of sight waited 30 seconds and held the submit (Manitowoc,
-                continue                    # First Solar, 2026-12-25)
-            if (box.first.input_value(timeout=5000) or "").strip():
+            if not box.first.is_visible():  # a hidden link box isn't a gap in the form (Manitowoc, 2026-12-26)
                 continue
-            box.first.fill(url, timeout=5000)
+            if (box.first.input_value() or "").strip():
+                continue
+            box.first.fill(url, timeout=8000)
             box.first.dispatch_event("change")
             results.append(common.FieldResult(f"oracle:link-{n}", f"Link {n}", True, url))
         except Exception as exc:
@@ -1053,27 +1067,9 @@ def _locked(root: Any, key: str) -> bool:
     """A box Oracle locked with its value in it: the email it verified with the code (Vertiv and Ralliant, 2026-11-20:
     filling it waited 30 seconds for a box that never takes typing, then "These required fields look empty")."""
     try:
-        return bool(root.locator(f"[data-helper-key={json.dumps(key, ensure_ascii=False)}]").first.evaluate(_LOCKED_JS))
+        return bool(root.locator(f"[data-helper-key={json.dumps(key)}]").first.evaluate(_LOCKED_JS))
     except Exception:
         return False
-
-
-_ISSUES_JS = r"""() => [...document.querySelectorAll('.input-row__validation')].filter(p => p.getClientRects().length)
-  .map(p => {
-    const row = p.closest('.input-row');
-    const label = row && row.querySelector('label, .input-row__label');
-    const what = ((label && label.innerText) || p.id || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    const why = (p.innerText || '').replace(/\s*\(\d+ (?:out of \d+ )?issues?\)\s*$/i, '').replace(/\s+/g, ' ').trim();
-    return what + ': ' + why;
-  })"""
-
-
-def _issues(page: Any) -> list[str]:
-    """The issues Oracle shows after refusing SUBMIT ("Address Line 1: The Address Line 1 field is required.")."""
-    try:
-        return list(dict.fromkeys(page.main_frame.evaluate(_ISSUES_JS)))
-    except Exception:
-        return []
 
 
 def _required_gaps(page: Any) -> list[str]:
@@ -1102,7 +1098,22 @@ def _place(location: Optional[str]) -> dict[str, str]:
         return {}
     if len(parts) >= 2 and re.fullmatch(r"[A-Z]{2}", parts[-1]):
         return {"city": parts[0], "state": parts[-1], "country": "United States"}
-    return {"city": parts[0], "country": parts[-1]} if len(parts) >= 2 else {}
+    if len(parts) >= 3:  # "Pune, Maharashtra, India"
+        return {"city": parts[0], "state": parts[1], "country": parts[-1]}
+    if len(parts) >= 2:
+        out = {"city": parts[0], "country": parts[-1]}
+        # an Indian city's state, for forms that require one (Goldman's Education State, 2026-12-26)
+        if parts[-1].lower() == "india" and parts[0].lower() in _INDIAN_CITY_STATE:
+            out["state"] = _INDIAN_CITY_STATE[parts[0].lower()]
+        return out
+    return {}
+
+
+_INDIAN_CITY_STATE = {"pune": "Maharashtra", "mumbai": "Maharashtra", "nagpur": "Maharashtra",
+                      "bengaluru": "Karnataka", "bangalore": "Karnataka", "hyderabad": "Telangana",
+                      "chennai": "Tamil Nadu", "delhi": "Delhi", "new delhi": "Delhi", "noida": "Uttar Pradesh",
+                      "gurgaon": "Haryana", "gurugram": "Haryana", "indore": "Madhya Pradesh",
+                      "kolkata": "West Bengal", "ahmedabad": "Gujarat", "jaipur": "Rajasthan"}
 
 
 def _entry_value(label: str, options: list[str], kind: str, entry: Any) -> Optional[str]:
@@ -1146,6 +1157,18 @@ def _entry_value(label: str, options: list[str], kind: str, entry: Any) -> Optio
                 if best and study_score(name, best) >= 0.85:  # type: ignore[arg-type]
                     return best
         return entry.field_of_study
+    # Goldman's "Cumulative GPA (Grading System)" (2026-12-26): the scale of his GPA ("4.0/4.0" -> 4.0, "8.2/10" -> 10)
+    gpa = getattr(entry, "gpa", None)
+    if gpa and re.search(r"\b(gpa|grade point|grading)\b", t):
+        scale = gpa.split("/")[-1].strip() if "/" in gpa else None
+        if re.search(r"\b(grading|scale|system|out of)\b", t) and scale:
+            return scale
+        return gpa.split("/")[0].strip()  # "Cumulative GPA (Grade/Mark/GPA)": 4.0 / 8.2
+    # Goldman's Education form asks the school's Country and City (2026-12-26): the profile's school location
+    place = _place(getattr(entry, "location", None))
+    for key in ("country", "state", "city"):
+        if re.match(rf"^({key}|province)\b" if key == "state" else rf"^{key}\b", t):
+            return place.get(key)
     return None
 
 
@@ -1155,6 +1178,49 @@ def _entries(ctx: FlowContext, kind: str) -> list[Any]:
 
 def _entry_key(kind: str, entry: Any) -> str:
     return (entry.company if kind == "experience" else entry.school).lower()
+
+
+_GENERIC_WORDS = {"university", "college", "institute", "school", "of", "the", "and", "technology", "state"}
+
+
+def _is_listed(kind: str, entry: Any, listed: str) -> bool:
+    """The entry already shows on the page. Oracle's school list may name a school its own way ("Example University"
+    for Example University, 2026-12-25): one of the school's distinctive words is enough."""
+    key = _entry_key(kind, entry)
+    if key in listed:
+        return True
+    if kind != "education":
+        return False
+    return any(_school_tile_matches(key, tile) for tile in listed.split(" | "))
+
+
+_INSTITUTION_WORDS = {"university", "college", "institute"}
+
+
+def _school_tile_matches(school: str, tile: str) -> bool:
+    """An education tile is this school: its full name, or one distinctive word plus the same kind of institution
+    ("Example University" for Example University). "Arkansas State College" isn't "State University"
+    University (Goldman, 2026-12-26: a one-word match counted it as listed)."""
+    school, tile = school.lower(), tile.lower()
+    if school in tile:
+        return True
+    words = [w for w in re.findall(r"[a-z]{4,}", school) if w not in _GENERIC_WORDS]
+    kinds = [w for w in re.findall(r"[a-z]+", school) if w in _INSTITUTION_WORDS]
+    # the kind word as a prefix: Oracle truncates tile text ("example state universi", 2026-12-26)
+    return any(re.search(rf"\b{w}\b", tile) for w in words) and all(re.search(rf"\b{k[:6]}", tile) for k in kinds)
+
+
+def _stray_schools(page: Any, ctx: FlowContext) -> list[str]:
+    """Education tiles that aren't one of his schools (a wrong suggestion saved by an earlier try): helper won't
+    submit with one listed."""
+    try:
+        listed = str(page.main_frame.evaluate(_LISTED_JS, "education"))
+    except Exception:
+        return []
+    schools = [e.school for e in _entries(ctx, "education")]
+    tiles = [t.strip() for t in listed.split(" | ") if t.strip()]
+    _pick_debug({"education_tiles": [t[:120] for t in tiles]})
+    return [t[:80] for t in tiles if not any(_school_tile_matches(sc, t) for sc in schools)]
 
 
 def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_empty: bool) -> common.FieldResult:
@@ -1168,7 +1234,7 @@ def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_em
 
     answers = []
     for q in generic.discover(root):
-        block = form.locator(f"[data-helper-key={json.dumps(q.field_name, ensure_ascii=False)}]")
+        block = form.locator(f"[data-helper-key={json.dumps(q.field_name)}]")
         if not block.count():
             continue
         if only_empty and generic._shown_value(block):
@@ -1180,6 +1246,13 @@ def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_em
                                      options=q.options, kind="auto", value=value, confidence=1.0, source=f"resume {kind}",
                                      searchable=q.searchable))
     results = generic.fill_form(root, answers, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
+    picked = _pick_entry_suggestions(page, form, kind, entry)
+    if picked:
+        results = [r for r in results if r.ok] + picked
+        # a box that waits on another (City after Country) is filled now
+        again = [a for a in answers if not generic._shown_value(form.locator(f"[data-helper-key={json.dumps(a.field)}]"))]
+        if again:
+            results += generic.fill_form(root, again, ctx.resume_pdf, country=None, city=None, pause=ctx.pause)
     bad = [r.label for r in results if not r.ok]
     save = root.locator(f"[data-helper-entry-form] {_SAVE_BUTTON}")
     if not save.count():
@@ -1205,6 +1278,166 @@ def _fill_entry_form(page: Any, ctx: FlowContext, kind: str, entry: Any, only_em
     why = ("invalid: " + "; ".join(invalid[:4]) if invalid else "; ".join(errors[:3])) \
         or ("not filled: " + "; ".join(bad[:4]) if bad else "Oracle kept the form open")
     return common.FieldResult(field, name, False, None, why)
+
+
+def _pick_debug(row: dict[str, Any]) -> None:
+    if DEBUG_DIR is None:
+        return
+    try:
+        with open(DEBUG_DIR / "oracle_picks.log", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except Exception:
+        pass
+
+
+_US_STATES = dict(x.replace("_", " ").split(":") for x in (
+    "AL:Alabama AK:Alaska AZ:Arizona AR:Arkansas CA:California CO:Colorado CT:Connecticut DE:Delaware FL:Florida "
+    "GA:Georgia HI:Hawaii ID:Idaho IL:Illinois IN:Indiana IA:Iowa KS:Kansas KY:Kentucky LA:Louisiana ME:Maine "
+    "MD:Maryland MA:Massachusetts MI:Michigan MN:Minnesota MS:Mississippi MO:Missouri MT:Montana NE:Nebraska "
+    "NV:Nevada NH:New_Hampshire NJ:New_Jersey NM:New_Mexico NY:New_York NC:North_Carolina ND:North_Dakota OH:Ohio "
+    "OK:Oklahoma OR:Oregon PA:Pennsylvania RI:Rhode_Island SC:South_Carolina SD:South_Dakota TN:Tennessee TX:Texas "
+    "UT:Utah VT:Vermont VA:Virginia WA:Washington WV:West_Virginia WI:Wisconsin WY:Wyoming DC:District_of_Columbia"
+).split())
+
+
+def _pick_suggestion(page: Any, box: Any, typed: str, value: str, words: list[str],
+                     loose: Optional[list[str]] = None) -> Optional[str]:
+    """Type into a search-as-you-type box and click the suggestion that is the value, else one naming all its
+    distinctive words. The picked text, or None when nothing matched (the box is cleared then)."""
+    root = page.main_frame
+    box.click()
+    box.fill("")
+    box.press_sequentially(typed, delay=90)
+    listbox = box.get_attribute("aria-controls") or ""
+    opts = root.locator(f"[id='{listbox}'] [role=option]") if listbox else root.locator("[role=option]:visible")
+    # the list first shows its unfiltered start (Goldman's schools: "Bharathi Womens College", ...) and narrows a
+    # moment later: wait until a suggestion names what was typed
+    key = (re.findall(r"[a-z0-9]{2,}", typed.lower()) or [typed.lower()])[0]
+    texts: list[str] = []
+    for _ in range(24):
+        page.wait_for_timeout(500)
+        try:
+            texts = [(opts.nth(i).inner_text() or "").strip() for i in range(min(opts.count(), 50))]
+        except Exception:
+            texts = []
+        if any(key in t.lower() for t in texts):
+            break
+    if not texts:  # a short fixed list (Goldman's GPA grading system) shows nothing for typed text: open it whole
+        try:
+            box.fill("")
+            box.press("ArrowDown")
+            for _ in range(10):
+                page.wait_for_timeout(400)
+                texts = [(opts.nth(i).inner_text() or "").strip() for i in range(min(opts.count(), 50))]
+                if texts:
+                    break
+        except Exception:
+            texts = []
+    low = [" ".join(t.lower().split()) for t in texts]
+    if DEBUG_DIR is not None:  # what each search showed, for tuning (Goldman, 2026-12-26)
+        try:
+            with open(DEBUG_DIR / "oracle_picks.log", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"id": box.get_attribute("id"), "typed": typed, "value": value,
+                                     "listbox": listbox, "options": texts[:15]}) + "\n")
+        except Exception:
+            pass
+    want = value.lower().strip()
+    pick = next((i for i, t in enumerate(low) if t == want), None)
+    if pick is None and words:  # all its words, the shortest such suggestion first ("Example State University")
+        hits = [i for i, t in enumerate(low) if all(re.search(rf"\b{re.escape(w)}\b", t) for w in words)]
+        pick = min(hits, key=lambda i: len(low[i])) if hits else None
+    if pick is None and re.fullmatch(r"\d+(\.\d+)?", want):  # a GPA scale: "4.0" in "4.0 Scale", "10" in "10.0"
+        num = re.escape(want.rstrip("0").rstrip(".") if "." in want else want)
+        hits = [i for i, t in enumerate(low) if re.search(rf"(?<![\d.]){num}(\.0+)?(?![\d.])", t)]
+        pick = min(hits, key=lambda i: len(low[i])) if hits else None
+    if pick is None and loose:
+        hits = [i for i, t in enumerate(low) if all(re.search(rf"\b{re.escape(w)}\b", t) for w in loose)]
+        pick = min(hits, key=lambda i: len(low[i])) if hits else None
+    if pick is None:
+        box.fill("")
+        box.press("Escape")
+        return None
+    opts.nth(pick).click()
+    page.wait_for_timeout(900)
+    return texts[pick]
+
+
+def _pick_entry_suggestions(page: Any, form: Any, kind: str, entry: Any) -> list[common.FieldResult]:
+    """Goldman's Education form (2026-12-26) makes School, Country and the Start/End month and year search-as-you-type
+    boxes: typed text not picked from the suggestions is dropped, and Done is refused ("The School field is
+    required"). Each such box still empty gets its value typed and the matching suggestion clicked. Forms with plain
+    boxes or dropdowns have none of these, so nothing changes there."""
+    results: list[common.FieldResult] = []
+    try:
+        boxes = form.locator("input[role=combobox][aria-autocomplete=list]")
+        count = boxes.count()
+    except Exception:
+        return results
+    for i in range(count):
+        box = boxes.nth(i)
+        try:
+            ident = (box.get_attribute("id") or "").lower()
+            dated = ident.startswith(("month-", "year-"))
+            # a month or year typed by the plain fill shows as text but isn't picked: those are always picked again
+            # (aria-invalid stays "true" from an earlier refused Done even once a box holds a good value)
+            if not box.is_visible() or ((box.input_value() or "").strip() and not dated):
+                continue
+            label = box.evaluate("e => { const r = e.closest('[data-helper-key]'); const l = r && r.querySelector('label');"
+                                 " return ((l && l.innerText) || '').replace(/\\*/g, ' ').trim(); }") or ""
+            part = "month" if ident.startswith("month-") else "year" if ident.startswith("year-") else ""
+            if not label:  # the date and State boxes sit in rows helper's label lookup misses: name them by id
+                label = {"startdate": "Start Date", "enddate": "End Date", "stateprovincecode": "State",
+                         "countrycode": "Country", "city": "City"}.get(re.sub(r"^(month|year)-|-\d+$", "", ident), "")
+            value = _entry_value(f"{label} {part}".strip(), [], kind, entry)
+            _pick_debug({"id": ident, "label": label, "part": part, "value": value,
+                         "shown": box.input_value(), "invalid": box.get_attribute("aria-invalid")})
+            if not value:
+                continue
+            words = [w for w in re.findall(r"[a-z]{4,}", value.lower()) if w not in _GENERIC_WORDS]
+            tries = [value]
+            pairs: list[tuple[str, str]] = []
+            if re.fullmatch(r"\d+\.\d{2,}", value):  # a GPA list in tenths ("7.5"): 8.2 picks 7.5, never rounded up
+                short = value[:value.index(".") + 2]
+                pairs = [(value, value), (short, short)]
+            if re.fullmatch(r"[A-Z]{2}", value) and value in _US_STATES:
+                # Goldman lists states by code ("AK", "AL", ...); another list may name it "Washington"
+                pairs = [(value, value), (_US_STATES[value], _US_STATES[value])]
+            if re.search(r"(?i)\b(school|institution|university|college)\b", label):
+                # Oracle's list may name the school its own way ("Example University"): search by its
+                # distinctive words, and accept a suggestion naming one of them
+                tries += [w.title() for w in words]
+            got = None
+            for typed, want in pairs:
+                got = _pick_suggestion(page, box, typed, want, [w for w in re.findall(r"[a-z]{4,}", want.lower())])
+                if got:
+                    break
+            for typed in ([] if pairs else dict.fromkeys(tries)):
+                # a short school name can list a different college first: the school's own name, then all its
+                # distinctive words, win over one word
+                got = _pick_suggestion(page, box, typed, value, words, [typed.lower()] if typed != value else [])
+                if got:
+                    break
+            name = f"{kind.title()}: {label or ident}" + (f" ({part})" if part else "")
+            results.append(common.FieldResult(f"oracle:{kind}:pick:{ident}", name, bool(got), got,
+                                              "" if got else f"no suggestion matched '{value}'"))
+        except Exception as exc:
+            _pick_debug({"error": f"{type(exc).__name__}: {str(exc)[:300]}"})
+            results.append(common.FieldResult(f"oracle:{kind}:pick", f"{kind.title()} search box", False, None,
+                                              f"{type(exc).__name__}: {str(exc).splitlines()[0][:100]}"))
+    # the entry's plain City box shares its name with the address block's City, so helper's field list has only the
+    # address one (Goldman, 2026-12-26): it is typed here, once Country and State are picked
+    try:
+        city_box = form.locator("input[name=city]:not([role=combobox])")
+        value = _entry_value("City", [], kind, entry)
+        if value and city_box.count() and city_box.first.is_visible() and not (city_box.first.input_value() or "").strip():
+            city_box.first.click()
+            city_box.first.press_sequentially(value, delay=60)
+            city_box.first.press("Tab")
+            ok = (city_box.first.input_value() or "").strip() == value
+            results.append(common.FieldResult(f"oracle:{kind}:city", f"{kind.title()}: City", ok, value if ok else None))
+    except Exception:
+        pass
+    return results
 
 
 _INVALID_ROWS_JS = r"""f => [...f.querySelectorAll('.input-row--invalid')].map(r => {
@@ -1274,7 +1507,7 @@ def _fill_history(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
                 listed = str(root.evaluate(_LISTED_JS, kind))
             except Exception:
                 listed = ""
-            if _entry_key(kind, entry) in listed:
+            if _is_listed(kind, entry, listed):
                 continue
             add = _button(page, _ADD_RE[kind])
             if add is None:
@@ -1284,6 +1517,8 @@ def _fill_history(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
                                                   "the Add button stayed disabled"))
                 break
             page.wait_for_timeout(1200)
+            if _close_guidance(page):  # Education's guidance dialog opens over the entry form (2026-12-25)
+                page.wait_for_timeout(800)
             if not _open_form(page):
                 results.append(common.FieldResult(f"oracle:{kind}", f"Add {kind.title()}", False, None,
                                                   "no entry form opened"))
@@ -1297,6 +1532,11 @@ def _fill_history(page: Any, ctx: FlowContext) -> list[common.FieldResult]:
                     return results
                 break
             ctx.pause()
+    # 3. a school that isn't his (a wrong suggestion an earlier try saved) holds the submit: SUBMIT's check reads
+    # failed oracle: results from every page
+    for tile in _stray_schools(page, ctx):
+        results.append(common.FieldResult("oracle:education:stray", f"Education entry '{tile}'", False, None,
+                                          "not one of his schools; delete it"))
     return results
 
 

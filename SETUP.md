@@ -318,6 +318,25 @@ simple forms). **Always review-only:** iCIMS, Oracle and SuccessFactors. Those s
 - Read a few of your auto-submitted applications (screenshots in `runs/<run_id>/`) during the first days.
 - To switch it off, set `submit_mode: review` again.
 
+### Applying fast: batches and `helper approve`
+
+This is the setup used to send 100+ applications in a day. The full playbook is in
+[docs/HIGH_VOLUME.md](docs/HIGH_VOLUME.md).
+
+1. **Find jobs in bulk.** Ask Claude to "find new entry-level SWE jobs from the last 2 days and apply". It uses
+   `helper find`, the Simplify import (`tracker/import_simplify.py`) and the board scanners in `scripts/`:
+   `scan_boards.py` (Greenhouse/Lever/Ashby boards in `data/sources.yaml`), `scan_oracle.py` (Oracle career sites)
+   and `scan_workday.py` (Workday company sites, slow and gentle).
+2. **Batch approval.** Claude prepares a batch (tailored resume, letter and answers for each job) and shows you one
+   list. When you OK it, `helper approve <run_id> <run_id> ... --consents` marks exactly those runs as approved, and
+   `helper fill <run_id> --submit` lets helper submit each one itself. Anything odd (a CAPTCHA, an essay only you
+   can write, an empty required field) still stops for you.
+3. **Standing OK.** If you tell Claude "keep applying to whatever fits my rules", it can approve and submit batches
+   without asking each time, and email you (`tracker/ja_mail.py`) only what needs you. Your rules live in
+   `CLAUDE.md`: fill in your roles, sponsorship and salary there first.
+4. **Workday one at a time.** Workday limits requests from one internet connection, so keep Workday applications
+   in a single slow queue. Run the other sites in parallel.
+
 ### Exit codes (what helper is telling Claude)
 
 | Code | Meaning |
